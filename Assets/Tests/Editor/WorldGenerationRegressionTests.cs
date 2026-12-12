@@ -67,16 +67,10 @@ public class WorldGenerationRegressionTests
     private TerrainParameter Terrain()
     {
         var parameter = Create<TerrainParameter>();
-        parameter.USE_LAYERED_TERRAIN = false;
         parameter.WORLD_SCALE = 24f;
-        parameter.SCALE = 5f;
-        parameter.LOW_GROUND_FACTOR = 1f;
-        parameter.HIGH_MOUNTAIN_FACTOR = 1f;
-        parameter.FREQ_COUNT_TIMES = 3;
-        parameter.FREQ_GROW_FACTOR = 2;
-        parameter.RANDOM_POINT_GEN_PARA = Create<RandomPointParameter>();
-        parameter.RANDOM_POINT_GEN_PARA.LOCAL_FREQ_COUNT_TIMES = 1;
-        parameter.RANDOM_POINT_GEN_PARA.LOCAL_FREQ_GROW_FACTOR = 2;
+        parameter.CONTINENTS.ENABLED = false;
+        parameter.RIDGES.ENABLED = false;
+        parameter.DETAILS.ENABLED = false;
         parameter.OCEAN_BORDER_WIDTH = 2;
         parameter.COAST_TRANSITION_WIDTH = 3f;
         parameter.COAST_NOISE_AMPLITUDE = 2f;
@@ -114,8 +108,7 @@ public class WorldGenerationRegressionTests
             }
             if (d > parameter.OCEAN_BORDER_WIDTH + parameter.COAST_TRANSITION_WIDTH + parameter.COAST_NOISE_AMPLITUDE)
             {
-                float raw = NoiseUtility.CountRecursivePerlinNoise((float)x / width, (float)y / height,
-                    12.3f, 45.6f, parameter.SCALE, parameter.FREQ_COUNT_TIMES, parameter.FREQ_GROW_FACTOR);
+                float raw = parameter.BASE_LAND_HEIGHT;
                 Assert.That(value, Is.EqualTo(raw).Within(0.000001f));
             }
         }
@@ -161,8 +154,7 @@ public class WorldGenerationRegressionTests
         parameter.COAST_TRANSITION_WIDTH = 4f;
         var map = GenerateTerrain(parameter, 25, 19);
         int x = 4, y = 9; // World distance 4: halfway after the fixed ocean width of 2.
-        float raw = NoiseUtility.CountRecursivePerlinNoise((float)x / 25, (float)y / 19,
-            12.3f, 45.6f, parameter.SCALE, parameter.FREQ_COUNT_TIMES, parameter.FREQ_GROW_FACTOR);
+        float raw = parameter.BASE_LAND_HEIGHT;
         Assert.That(map[MathUtility.MapIndex(x, y, 19)],
             Is.EqualTo(Mathf.Lerp(parameter.OCEAN_FLOOR_HEIGHT, raw, 0.5f)).Within(0.000001f));
         parameter.COAST_TRANSITION_WIDTH = 2f;
@@ -178,7 +170,6 @@ public class WorldGenerationRegressionTests
     [TestCase("COAST_TRANSITION_WIDTH", float.NaN)]
     [TestCase("COAST_NOISE_AMPLITUDE", -1f)]
     [TestCase("COAST_NOISE_SCALE", float.PositiveInfinity)]
-    [TestCase("LOW_GROUND_FACTOR", -1f)]
     public void Terrain_RejectsInvalidSettings(string field, float value)
     {
         var parameter = Terrain();
@@ -206,21 +197,6 @@ public class WorldGenerationRegressionTests
             Is.EqualTo(parameter.OCEAN_FLOOR_HEIGHT));
     }
 
-    [Test]
-    public void Terrain_LargeUpliftWithFractionalPowersRemainsFinite()
-    {
-        var parameter = Terrain();
-        parameter.LOW_GROUND_FACTOR = 1.3f;
-        parameter.HIGH_MOUNTAIN_FACTOR = 2.7f;
-        parameter.RANDOM_POINT_GEN_PARA.NUM = 1;
-        parameter.RANDOM_POINT_GEN_PARA.LOCAL_AREA_RADIUS = 2f;
-        parameter.RANDOM_POINT_GEN_PARA.LOCAL_AREA_SCALE = 100f;
-        parameter.RANDOM_POINT_GEN_PARA.LOCAL_SCALE = 1f;
-        var map = GenerateTerrain(parameter, 25, 19);
-        Assert.That(map.All(v => !float.IsNaN(v) && !float.IsInfinity(v) && v >= 0f && v <= 1f));
-        Assert.That(map[MathUtility.MapIndex(12, 9, 19)], Is.EqualTo(1f));
-    }
-
     [TestCase(96, 64)]
     [TestCase(64, 96)]
     [TestCase(1, 1)]
@@ -228,11 +204,12 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_IsDeterministicFiniteAndSurroundedByOcean(int width, int height)
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         parameter.CONTINENTS.WAVELENGTH = 30f;
         parameter.MOUNTAIN_REGIONS.WAVELENGTH = 20f;
         parameter.RIDGES.WAVELENGTH = 12f;
-        parameter.RANDOM_POINT_GEN_PARA = null; // New mode has no dependency on legacy points.
         var first = GenerateTerrain(parameter, width, height);
         Assert.That(first.All(v => !float.IsNaN(v) && v >= 0f && v <= 1f));
         CollectionAssert.AreEqual(first, GenerateTerrain(parameter, width, height));
@@ -248,7 +225,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_DisabledLayersYieldFlatInteriorAndIndependentControls()
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         parameter.CONTINENTS.ENABLED = parameter.MOUNTAIN_REGIONS.ENABLED =
             parameter.RIDGES.ENABLED = parameter.DETAILS.ENABLED = false;
         int center = MathUtility.MapIndex(24, 24, 49);
@@ -271,7 +250,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_LandThresholdChangesLandAreaAndMountainMaskLimitsRidges()
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         parameter.CONTINENTS.WAVELENGTH = 25f;
         parameter.RIDGES.ENABLED = parameter.DETAILS.ENABLED = false;
         parameter.LAND_THRESHOLD = 0.3f;
@@ -296,7 +277,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_ResolutionChangesPreserveWorldAndCoast(int width, int height)
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         parameter.WORLD_SCALE = 256f;
         parameter.OCEAN_BORDER_WIDTH = 3;
         parameter.COAST_TRANSITION_WIDTH = 20f;
@@ -317,7 +300,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_RectangularAspectChangesKeepNormalizedWorldPositions()
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         var square = GenerateTerrain(parameter, 33, 33);
         var rectangle = GenerateTerrain(parameter, 65, 33);
         for (int x = 0; x < 33; x++)
@@ -333,7 +318,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_RejectsInvalidNoiseSettings(string name, float value)
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         typeof(TerrainNoiseLayer).GetField(name).SetValue(parameter.CONTINENTS, value);
         Assert.Catch<ArgumentException>(() => GenerationValidation.Terrain(parameter));
     }
@@ -343,7 +330,9 @@ public class WorldGenerationRegressionTests
     public void LayeredTerrain_RejectsInvalidOctaveCounts(int count)
     {
         var parameter = Terrain();
-        parameter.USE_LAYERED_TERRAIN = true;
+        parameter.CONTINENTS.ENABLED = true;
+        parameter.RIDGES.ENABLED = true;
+        parameter.DETAILS.ENABLED = true;
         parameter.RIDGES.OCTAVES = count;
         Assert.Throws<ArgumentException>(() => GenerationValidation.Terrain(parameter));
     }
@@ -354,7 +343,6 @@ public class WorldGenerationRegressionTests
         var parameter = Terrain();
         using (var settings = new SerializedObject(parameter))
         {
-            settings.FindProperty("USE_LAYERED_TERRAIN").boolValue = true;
             var continents = settings.FindProperty("CONTINENTS");
             continents.FindPropertyRelative("WAVELENGTH").floatValue = 75f;
             continents.FindPropertyRelative("OCTAVES").intValue = 3;
@@ -366,7 +354,6 @@ public class WorldGenerationRegressionTests
         Assert.That(parameter.CONTINENTS.OCTAVES, Is.EqualTo(3));
         var copy = Create<TerrainParameter>();
         JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(parameter), copy);
-        Assert.That(copy.USE_LAYERED_TERRAIN, Is.True);
         Assert.That(copy.CONTINENTS.WAVELENGTH, Is.EqualTo(75f));
         CollectionAssert.AreEqual(GenerateTerrain(parameter, 49, 49), GenerateTerrain(copy, 49, 49));
     }
@@ -415,50 +402,113 @@ public class WorldGenerationRegressionTests
         }
     }
 
-    private RainParameter Rain(float fraction = 0.2f)
+    private RainParameter Rain(float threshold = 1f)
     {
         var parameter = Create<RainParameter>();
-        parameter.HEIGHT_LOCATIONS = fraction;
-        parameter.RIVER_LENGTH = 20;
-        parameter.RIVER_END_HEIGHT = 0.2f;
-        parameter.RIVER_AVERAGE_FACTOR = 1f;
+        parameter.MIN_CATCHMENT = threshold;
         return parameter;
     }
 
-    [TestCase(3, 2)]
-    [TestCase(2, 3)]
-    public void River_FollowsAdjacentDownhillTileOnRectangularMaps(int width, int height)
+    [TestCase(31, 19)]
+    [TestCase(19, 31)]
+    public void River_DrainageConservesWaterAndHasNoCycles(int width, int height)
     {
-        var heights = Enumerable.Repeat(0.5f, width * height).ToArray();
-        heights[0] = 0.9f;
-        heights[1] = 0.8f;
-        var outlet = MathUtility.MapIndex(1, 0, height);
-        heights[outlet] = 0.1f;
-        var result = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(width, height, heights, Rain(), r));
+        var terrain = Terrain();
+        terrain.CONTINENTS.ENABLED = false;
+        terrain.BASE_LAND_HEIGHT = 0.6f;
+        terrain.RIDGES.ENABLED = true;
+        var heights = GenerateTerrain(terrain, width, height);
+        var original = (float[])heights.Clone();
+        var generator = new RiverGenerator();
+        var result = new BlockMonad<float[]>(r => generator.GenerateRiverMap(width, height, heights, Rain(), r));
         Drain(result.Do());
-        var expected = new float[heights.Length];
-        expected[outlet] = 1f;
-        CollectionAssert.AreEqual(expected, result.Result);
-    }
-
-    [TestCase(0f)]
-    [TestCase(1f)]
-    public void River_FlatMapOrNoSourcesReturnsFiniteZeros(float fraction)
-    {
-        var result = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(3, 2,
-            Enumerable.Repeat(0.5f, 6).ToArray(), Rain(fraction), r));
-        Drain(result.Do());
-        CollectionAssert.AreEqual(new float[6], result.Result);
+        Assert.That(result.Error, Is.Null);
+        var network = generator.Drainage;
+        double outlets = 0;
+        var inputs = new int[heights.Length];
+        var expected = heights.Select(v => v > 0.23f ? 1.0 : 0.0).ToArray();
+        for (int i = 0; i < heights.Length; i++)
+        {
+            int next = network.Receiver[i];
+            if (next >= 0)
+            {
+                expected[next] += network.Discharge[i];
+                inputs[next]++;
+                Assert.That(Math.Abs(i / height - next / height), Is.LessThanOrEqualTo(1));
+                Assert.That(Math.Abs(i % height - next % height), Is.LessThanOrEqualTo(1));
+                Assert.That(network.FilledHeight[next], Is.LessThanOrEqualTo(network.FilledHeight[i]));
+            }
+            else outlets += network.Discharge[i];
+            int current = i, steps = 0;
+            while (current >= 0 && steps <= heights.Length) { current = network.Receiver[current]; steps++; }
+            Assert.That(steps, Is.LessThanOrEqualTo(heights.Length));
+        }
+        CollectionAssert.AreEqual(expected, network.Discharge);
+        Assert.That(outlets, Is.EqualTo(heights.Count(v => v > 0.23f)));
+        Assert.That(inputs.Any(v => v >= 2), Is.True);
+        Assert.That(result.Result.All(v => !float.IsNaN(v) && v >= 0f && v <= 1f));
+        CollectionAssert.AreEqual(original, heights);
+        var repeat = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(width, height, heights, Rain(), r));
+        Drain(repeat.Do());
+        CollectionAssert.AreEqual(result.Result, repeat.Result);
     }
 
     [Test]
-    public void River_FractionOneUsesAllSourcesWithoutDividingByZero()
+    public void River_DepressionDrainsAcrossSpillwayAndOceanStaysClear()
     {
-        var result = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(2, 2,
-            new[] { 0.9f, 0.6f, 0.5f, 0.1f }, Rain(1f), r));
+        const int width = 9, height = 9;
+        var heights = Enumerable.Repeat(0.8f, width * height).ToArray();
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) heights[MathUtility.MapIndex(x, y, height)] = 0.1f;
+        heights[MathUtility.MapIndex(4, 4, height)] = 0.3f;
+        heights[MathUtility.MapIndex(4, 3, height)] = 0.5f;
+        heights[MathUtility.MapIndex(4, 2, height)] = 0.6f;
+        heights[MathUtility.MapIndex(4, 1, height)] = 0.4f;
+        var generator = new RiverGenerator();
+        var result = new BlockMonad<float[]>(r => generator.GenerateRiverMap(width, height, heights, Rain(), r));
         Drain(result.Do());
-        Assert.That(result.Result.Any(v => v > 0f));
-        Assert.That(result.Result.All(v => !float.IsNaN(v) && v >= 0f && v <= 1f));
+        int center = MathUtility.MapIndex(4, 4, height);
+        Assert.That(generator.Drainage.FilledHeight[center], Is.EqualTo(0.6f));
+        Assert.That(generator.Drainage.Receiver[center], Is.GreaterThanOrEqualTo(0));
+        for (int i = 0; i < heights.Length; i++)
+            if (heights[i] <= 0.23f) Assert.That(result.Result[i], Is.Zero);
+    }
+
+    [Test]
+    public void River_MountainSlopeNarrowsChannelsAndTributariesWidenPlains()
+    {
+        const int width = 21, height = 21;
+        var heights = new float[width * height];
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+            heights[MathUtility.MapIndex(x, y, height)] = 0.25f + y * 0.015f + Mathf.Abs(x - 10) * 0.01f;
+        var parameter = Rain(); parameter.MAX_WIDTH = 16f;
+        var generator = new RiverGenerator();
+        var result = new BlockMonad<float[]>(r => generator.GenerateRiverMap(width, height, heights, parameter, r));
+        Drain(result.Do());
+        var narrow = (float[])generator.Drainage.ChannelWidth.Clone();
+        parameter.SLOPE_NARROWING = 0f;
+        result = new BlockMonad<float[]>(r => generator.GenerateRiverMap(width, height, heights, parameter, r));
+        Drain(result.Do());
+        Assert.That(narrow.Where((v, i) => v < generator.Drainage.ChannelWidth[i]).Any(), Is.True);
+        int upper = MathUtility.MapIndex(10, 17, height), lower = MathUtility.MapIndex(10, 3, height);
+        Assert.That(generator.Drainage.Discharge[lower], Is.GreaterThan(generator.Drainage.Discharge[upper]));
+        Assert.That(generator.Drainage.ChannelWidth[lower], Is.GreaterThan(generator.Drainage.ChannelWidth[upper]));
+        Assert.That(result.Result.Count(v => v > 0f), Is.GreaterThan(generator.Drainage.ChannelWidth.Count(v => v > 0f)));
+    }
+
+    [Test]
+    public void River_SeaOnlyAndBelowThresholdProduceNoChannels()
+    {
+        var result = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(3, 2,
+            Enumerable.Repeat(0.1f, 6).ToArray(), Rain(), r));
+        Drain(result.Do());
+        CollectionAssert.AreEqual(new float[6], result.Result);
+        result = new BlockMonad<float[]>(r => new RiverGenerator().GenerateRiverMap(3, 2,
+            Enumerable.Repeat(0.5f, 6).ToArray(), Rain(100f), r));
+        Drain(result.Do());
+        CollectionAssert.AreEqual(new float[6], result.Result);
     }
 
     [TestCase(0, 2)]
@@ -476,7 +526,7 @@ public class WorldGenerationRegressionTests
         Assert.Throws<ArgumentException>(() => Drain(new RiverGenerator().GenerateRiverMap(
             3, 2, new float[5], Rain(), new BlockMonad<float[]>(r => null))));
         var parameter = Rain();
-        parameter.RIVER_AVERAGE_FACTOR = 0f;
+        parameter.WIDTH_SCALE = 0f;
         Assert.Throws<ArgumentException>(() => Drain(new RiverGenerator().GenerateRiverMap(
             1, 1, new[] { 0.5f }, parameter, new BlockMonad<float[]>(r => null))));
     }
@@ -699,8 +749,7 @@ public class WorldGenerationRegressionTests
         {
             var terrain = (TerrainParameter)editable.Roots[0];
             terrain.WORLD_SCALE = 333f; terrain.CONTINENTS.WAVELENGTH = 77f;
-            terrain.RANDOM_POINT_GEN_PARA = ((ManaParameter)editable.Roots[3]).RANDOM_POINT_GEN_PARA;
-            terrain.RANDOM_POINT_GEN_PARA.LOCAL_AREA_SCALE = 1.23f;
+            ((ManaParameter)editable.Roots[3]).RANDOM_POINT_GEN_PARA.LOCAL_AREA_SCALE = 1.23f;
             ((TemperatureParameter)editable.Roots[2]).WEATHER_GEN_PARA = (WeatherParameter)editable.Roots[1];
             ((PopulationParameter)editable.Roots[5]).BasicProbability = 0.75f;
             snapshot = WorldSettingsSnapshot.Capture(456, 12, 7, editable.Roots);
@@ -711,8 +760,7 @@ public class WorldGenerationRegressionTests
             var terrain = (TerrainParameter)restored.Roots[0];
             Assert.That(terrain.WORLD_SCALE, Is.EqualTo(333f));
             Assert.That(terrain.CONTINENTS.WAVELENGTH, Is.EqualTo(77f));
-            Assert.That(terrain.RANDOM_POINT_GEN_PARA.LOCAL_AREA_SCALE, Is.EqualTo(1.23f));
-            Assert.That(terrain.RANDOM_POINT_GEN_PARA, Is.SameAs(((ManaParameter)restored.Roots[3]).RANDOM_POINT_GEN_PARA));
+            Assert.That(((ManaParameter)restored.Roots[3]).RANDOM_POINT_GEN_PARA.LOCAL_AREA_SCALE, Is.EqualTo(1.23f));
             Assert.That(((TemperatureParameter)restored.Roots[2]).WEATHER_GEN_PARA, Is.SameAs(restored.Roots[1]));
             Assert.That(((PopulationParameter)restored.Roots[5]).BasicProbability, Is.EqualTo(0.75f));
             Assert.That(restored.Roots.All(root => !AssetDatabase.Contains(root) && (root.hideFlags & HideFlags.NotEditable) == 0));
@@ -887,8 +935,8 @@ public class WorldGenerationRegressionTests
         Assert.That(Resources.FindObjectsOfTypeAll<TerrainParameter>().Count(p => !AssetDatabase.Contains(p)), Is.EqualTo(before));
     }
 
-    [TestCase(12, 7, 9876)]
-    [TestCase(7, 12, 9876)]
+    [TestCase(20, 14, 9876)]
+    [TestCase(14, 20, 9876)]
     [TestCase(96, 64, 9876)]
     [TestCase(128, 128, 32)]
     [TestCase(256, 128, 32)]
@@ -904,8 +952,285 @@ public class WorldGenerationRegressionTests
         var data = (TileDataUnit)field.GetValue(window);
         MapSaveValidation.Validate(data);
         Assert.That(data.Map.Length, Is.EqualTo(width * height));
+        AssertClimateCoverage(data, Get<BiomeDistribution>(window, "_biomeDistribution"));
         var first = JsonUtility.ToJson(data);
         Drain((IEnumerator)Invoke(window, "_CreateNewWorldMonad"));
         Assert.That(JsonUtility.ToJson(field.GetValue(window)), Is.EqualTo(first));
     }
+    private static void AssertClimateCoverage(TileDataUnit data, BiomeDistribution table)
+    {
+        var identifier = new BasicBiomeIdentifier(table);
+        var seen = new HashSet<int>();
+        foreach (var tile in data.Map)
+            seen.Add((identifier.GetHumidityVarietyIndex(tile.Humidity) * table.HeightVariety +
+                identifier.GetHeightVarietyIndex(tile.Height)) * table.TemperatureVariety +
+                identifier.GetTemperatureVarietyIndex(tile.Temperature));
+        Assert.That(seen.Count, Is.EqualTo(table.HumidityVariety * table.HeightVariety * table.TemperatureVariety));
+    }
+
+    [TestCase(29, 17, 0.1f)]
+    [TestCase(17, 29, 0.9f)]
+    public void ClimateCoverage_RepairsMissingElevationAndConstantWeather(int width, int height, float value)
+    {
+        var table = Distribution(3, 4, 5);
+        int count = width * height;
+        var elevation = Enumerable.Repeat(value, count).ToArray();
+        var humidity = Enumerable.Repeat(0.5f, count).ToArray();
+        var temperature = Enumerable.Repeat(0.5f, count).ToArray();
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) elevation[MathUtility.MapIndex(x, y, height)] = 0.05f;
+        var original = (float[])elevation.Clone();
+        Drain(ClimateCoverage.Apply(width, height, elevation, humidity, temperature, table));
+        var map = new TileDataUnit { Width = width, Height = height, Map = new TileUnit[count], Populations = new int[count] };
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+        {
+            int i = MathUtility.MapIndex(x, y, height);
+            map.Map[i] = new TileUnit(elevation[i], humidity[i], temperature[i], 0, 0, default(Biome));
+            if (x == 0 || y == 0 || x == width - 1 || y == height - 1) Assert.That(elevation[i], Is.EqualTo(original[i]));
+        }
+        AssertClimateCoverage(map, table);
+    }
+
+    [Test]
+    public void ClimateCoverage_PreservesElevationOrderingAndAlreadySufficientHeightBands()
+    {
+        var table = Distribution(2, 3, 2);
+        const int width = 19, height = 13;
+        var elevation = Enumerable.Range(0, width * height).Select(i => (float)i / (width * height - 1)).ToArray();
+        var original = (float[])elevation.Clone();
+        var humidity = (float[])elevation.Clone(); var temperature = (float[])elevation.Clone();
+        Drain(ClimateCoverage.Apply(width, height, elevation, humidity, temperature, table));
+        CollectionAssert.AreEqual(original, elevation);
+        // Force a missing height band and check that the repair keeps the rank order.
+        for (int i = 0; i < elevation.Length; i++) elevation[i] = original[i] * 0.2f;
+        Drain(ClimateCoverage.Apply(width, height, elevation, humidity, temperature, table));
+        float previous = -1f;
+        for (int x = 1; x < width - 1; x++)
+        for (int y = 1; y < height - 1; y++)
+        {
+            float current = elevation[MathUtility.MapIndex(x, y, height)];
+            Assert.That(current, Is.GreaterThanOrEqualTo(previous)); previous = current;
+        }
+    }
+
+    [Test]
+    public void ClimateCoverage_RejectsImpossibleMapAndZeroWidthClassificationBeforeMutation()
+    {
+        var table = Distribution(3, 4, 5);
+        Assert.Throws<ArgumentException>(() => ClimateCoverage.ValidateCapacity(7, 12, table));
+        table.HumidityRange[1] = 0;
+        Assert.Throws<ArgumentException>(() => ClimateCoverage.ValidateCapacity(29, 17, table));
+    }
+
+    [Test]
+    public void TerrainAndRain_ObsoleteSerializedFieldsAreGone()
+    {
+        using (var terrain = new SerializedObject(Terrain()))
+        foreach (string name in new[] { "USE_LAYERED_TERRAIN", "SCALE", "LOW_GROUND_FACTOR", "HIGH_MOUNTAIN_FACTOR",
+            "FREQ_COUNT_TIMES", "FREQ_GROW_FACTOR", "SURROUND_DOWN_OFFSET", "SURROUND_DOWN_SPEED", "RANDOM_POINT_GEN_PARA" })
+            Assert.That(terrain.FindProperty(name), Is.Null);
+        using (var rain = new SerializedObject(Rain()))
+        foreach (string name in new[] { "HEIGHT_LOCATIONS", "RAIN_COUNT_TIMES", "RIVER_LENGTH", "RIVER_END_HEIGHT", "RIVER_AVERAGE_FACTOR" })
+            Assert.That(rain.FindProperty(name), Is.Null);
+    }
+
+    [TestCase(129, 65)]
+    [TestCase(65, 129)]
+    public void ClimateCoverage_ProtectsEntireFixedOceanBand(int width, int height)
+    {
+        var table = Distribution(2, 3, 2);
+        var terrain = Terrain(); terrain.WORLD_SCALE = 32f; terrain.OCEAN_BORDER_WIDTH = 4;
+        var elevation = GenerateTerrain(terrain, width, height);
+        var humidity = new float[elevation.Length]; var temperature = new float[elevation.Length];
+        Drain(ClimateCoverage.Apply(width, height, elevation, humidity, temperature, table, terrain));
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+        {
+            float wx = (float)x / (width - 1) * terrain.WORLD_SCALE;
+            float wy = (float)y / (height - 1) * terrain.WORLD_SCALE;
+            float distance = Mathf.Min(Mathf.Min(wx, terrain.WORLD_SCALE - wx), Mathf.Min(wy, terrain.WORLD_SCALE - wy));
+            if (distance <= terrain.OCEAN_BORDER_WIDTH)
+                Assert.That(elevation[MathUtility.MapIndex(x, y, height)], Is.EqualTo(terrain.OCEAN_FLOOR_HEIGHT));
+        }
+        terrain.OCEAN_BORDER_WIDTH = 16;
+        Assert.Throws<ArgumentException>(() => ClimateCoverage.ValidateCapacity(width, height, table, terrain));
+    }
+
+    [Test]
+    public void SettingsSnapshot_PreviousSchemaIsRejectedWithoutMigration()
+    {
+        var snapshot = SaveSettings(); snapshot.Version = 1;
+        Assert.Throws<InvalidDataException>(() => WorldSettingsSnapshot.Restore(snapshot));
+    }
+
+    [Test]
+    public void WorldEditor_LoadedRiverEditsAffectNextGenerationAndSnapshotWithoutChangingAsset()
+    {
+        var window = Create<WorldMapEditor>(); window.Init();
+        var asset = Get<RainParameter>(window, "_paramRain");
+        string originalAsset = File.ReadAllText("Assets/Data/GeneratorParameter/BasicParamRain.asset");
+        string originalAssetValues = JsonUtility.ToJson(asset);
+        Set(window, "_mapLibrary", new WorldMapLibrary(_directory));
+        Set(window, "_width", 96); Set(window, "_height", 64); Set(window, "_seed", 226);
+        Set(window, "_paramRain", Rain(8f));
+        Drain((IEnumerator)Invoke(window, "_CreateNewWorldMonad"));
+        Invoke(window, "_SaveCurrentMap", false);
+        string id = Get<string>(window, "_currentSaveId");
+        Assert.That((bool)Invoke(window, "_LoadSavedMap", id), Is.True);
+        var active = Get<RainParameter>(window, "_paramRain");
+        Assert.That(active, Is.Not.SameAs(asset));
+        Assert.That(AssetDatabase.Contains(active), Is.False);
+        Assert.That(active.MIN_CATCHMENT, Is.EqualTo(8f));
+        var baseline = Get<TileDataUnit>(window, "_tileData").Map.Select(t => t.River).ToArray();
+        Assert.That(baseline.Count(v => v > 0f), Is.GreaterThan(0));
+        // The inline editor edits this loaded instance, which is the next capture's source.
+        using (var serialized = new SerializedObject(active))
+        {
+            serialized.FindProperty("MIN_CATCHMENT").floatValue = 32f;
+            serialized.ApplyModifiedProperties();
+        }
+        // Existing world/settings stay frozen until Create is pressed.
+        using (var frozen = WorldSettingsSnapshot.Restore(Get<WorldGenerationSnapshot>(window, "_generatedSettings")))
+            Assert.That(((RainParameter)frozen.Roots[4]).MIN_CATCHMENT, Is.EqualTo(8f));
+        Drain((IEnumerator)Invoke(window, "_CreateNewWorldMonad"));
+        var updated = Get<TileDataUnit>(window, "_tileData").Map.Select(t => t.River).ToArray();
+        Assert.That(updated.Count(v => v > 0f), Is.LessThan(baseline.Count(v => v > 0f)));
+        Assert.That(Get<string>(window, "_noticeTxt"), Does.Contain("MIN_CATCHMENT = 32"));
+        using (var generated = WorldSettingsSnapshot.Restore(Get<WorldGenerationSnapshot>(window, "_generatedSettings")))
+            Assert.That(((RainParameter)generated.Roots[4]).MIN_CATCHMENT, Is.EqualTo(32f));
+        Invoke(window, "_SaveCurrentMap", true);
+        Assert.That((bool)Invoke(window, "_LoadSavedMap", id), Is.True);
+        Assert.That(Get<RainParameter>(window, "_paramRain").MIN_CATCHMENT, Is.EqualTo(32f));
+        Assert.That(JsonUtility.ToJson(asset), Is.EqualTo(originalAssetValues));
+        Assert.That(File.ReadAllText("Assets/Data/GeneratorParameter/BasicParamRain.asset"), Is.EqualTo(originalAsset));
+    }
+
+    private static float[] SlopingHillside(int width, int height)
+    {
+        var map = new float[width * height];
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+            map[MathUtility.MapIndex(x, y, height)] = y == 0 ? 0.1f : 0.3f + y * 0.01f;
+        return map;
+    }
+
+    private static RiverGenerator DrainRiver(int width, int height, float[] map, RainParameter parameter)
+    {
+        var generator = new RiverGenerator();
+        var result = new BlockMonad<float[]>(r => generator.GenerateRiverMap(width, height, map, parameter, r));
+        Drain(result.Do()); Assert.That(result.Error, Is.Null);
+        return generator;
+    }
+
+    [TestCase(41, 29)]
+    [TestCase(29, 41)]
+    public void River_ConvergenceReducesParallelHillsideChannels(int width, int height)
+    {
+        var heights = SlopingHillside(width, height);
+        var parameter = Rain(8f); parameter.MIN_HEADWATER_LENGTH = 0f;
+        parameter.FLOW_CONVERGENCE = 0f;
+        var independent = DrainRiver(width, height, heights, parameter).Drainage;
+        parameter.FLOW_CONVERGENCE = 0.6f;
+        var converging = DrainRiver(width, height, heights, parameter).Drainage;
+        int oldChannels = 0, newChannels = 0;
+        double oldPeak = 0, newPeak = 0;
+        for (int x = 1; x < width - 1; x++)
+        {
+            int i = MathUtility.MapIndex(x, 2, height);
+            if (independent.VisibleChannel[i]) oldChannels++;
+            if (converging.VisibleChannel[i]) newChannels++;
+            oldPeak = Math.Max(oldPeak, independent.Discharge[i]);
+            newPeak = Math.Max(newPeak, converging.Discharge[i]);
+        }
+        Assert.That(newChannels, Is.LessThan(oldChannels));
+        Assert.That(newPeak, Is.GreaterThan(oldPeak));
+        // Repeatability and no uphill crossing of the actual hillside.
+        var repeat = DrainRiver(width, height, heights, parameter).Drainage;
+        CollectionAssert.AreEqual(converging.Receiver, repeat.Receiver);
+        for (int i = 0; i < heights.Length; i++)
+            if (converging.Receiver[i] >= 0)
+                Assert.That(heights[converging.Receiver[i]], Is.LessThanOrEqualTo(heights[i]));
+    }
+
+    [Test]
+    public void River_ShortHeadwatersArePrunedWithoutCuttingTrunksOrRemovingRainfall()
+    {
+        const int width = 41, height = 37;
+        var heights = SlopingHillside(width, height);
+        var parameter = Rain(8f); parameter.MIN_HEADWATER_LENGTH = 0f;
+        var original = DrainRiver(width, height, heights, parameter).Drainage;
+        parameter.MIN_HEADWATER_LENGTH = 8f;
+        var pruned = DrainRiver(width, height, heights, parameter).Drainage;
+        Assert.That(pruned.VisibleChannel.Count(v => v), Is.LessThan(original.VisibleChannel.Count(v => v)));
+        Assert.That(pruned.VisibleChannel.Any(v => v), Is.True);
+        CollectionAssert.AreEqual(original.Receiver, pruned.Receiver);
+        CollectionAssert.AreEqual(original.Discharge, pruned.Discharge);
+        CollectionAssert.AreEqual(original.FilledHeight, pruned.FilledHeight);
+        for (int i = 0; i < heights.Length; i++)
+        {
+            if (!pruned.VisibleChannel[i]) { Assert.That(pruned.ChannelWidth[i], Is.Zero); continue; }
+            Assert.That(original.VisibleChannel[i], Is.True);
+            int next = pruned.Receiver[i];
+            if (next >= 0 && original.VisibleChannel[next]) Assert.That(pruned.VisibleChannel[next], Is.True);
+        }
+    }
+
+    [Test]
+    public void River_SourceLengthCanRemoveAnEntireTinyRiver()
+    {
+        var parameter = Rain(1f); parameter.MIN_HEADWATER_LENGTH = 1000f;
+        var drainage = DrainRiver(3, 4, SlopingHillside(3, 4), parameter).Drainage;
+        Assert.That(drainage.VisibleChannel.Any(v => v), Is.False);
+        Assert.That(drainage.Discharge.Sum(), Is.GreaterThan(0));
+    }
+
+    [TestCase("MIN_HEADWATER_LENGTH", -1f)]
+    [TestCase("MIN_HEADWATER_LENGTH", float.NaN)]
+    [TestCase("FLOW_CONVERGENCE", -0.1f)]
+    [TestCase("FLOW_CONVERGENCE", 1.1f)]
+    public void River_RejectsInvalidHeadwaterSettings(string field, float value)
+    {
+        var parameter = Rain(); typeof(RainParameter).GetField(field).SetValue(parameter, value);
+        Assert.Catch<ArgumentException>(() => GenerationValidation.Rain(parameter));
+    }
+
+    [Test]
+    public void SettingsSnapshot_RoundTripsHeadwaterAndConvergenceControls()
+    {
+        WorldGenerationSnapshot captured;
+        using (var settings = WorldSettingsSnapshot.Restore(SaveSettings(96, 64)))
+        {
+            var rain = (RainParameter)settings.Roots[4];
+            using (var serialized = new SerializedObject(rain))
+            {
+                serialized.FindProperty("MIN_HEADWATER_LENGTH").floatValue = 14f;
+                serialized.FindProperty("FLOW_CONVERGENCE").floatValue = 0.75f;
+                serialized.ApplyModifiedProperties();
+            }
+            captured = WorldSettingsSnapshot.Capture(123, 96, 64, settings.Roots);
+        }
+        using (var restored = WorldSettingsSnapshot.Restore(JsonUtility.FromJson<WorldGenerationSnapshot>(JsonUtility.ToJson(captured))))
+        {
+            Assert.That(((RainParameter)restored.Roots[4]).MIN_HEADWATER_LENGTH, Is.EqualTo(14f));
+            Assert.That(((RainParameter)restored.Roots[4]).FLOW_CONVERGENCE, Is.EqualTo(0.75f));
+        }
+    }
+
+    [Test]
+    public void SettingsSnapshot_ExistingSchemaTwoDefaultsNewRiverControls()
+    {
+        var snapshot = SaveSettings();
+        var rain = snapshot.Nodes[snapshot.Roots[4]];
+        rain.Json = System.Text.RegularExpressions.Regex.Replace(rain.Json,
+            ",\\\"(MIN_HEADWATER_LENGTH|FLOW_CONVERGENCE)\\\":[^,}]+", "");
+        Assert.That(rain.Json, Does.Not.Contain("MIN_HEADWATER_LENGTH"));
+        using (var restored = WorldSettingsSnapshot.Restore(snapshot))
+        {
+            Assert.That(((RainParameter)restored.Roots[4]).MIN_HEADWATER_LENGTH, Is.EqualTo(8f));
+            Assert.That(((RainParameter)restored.Roots[4]).FLOW_CONVERGENCE, Is.EqualTo(0.6f));
+        }
+    }
+
 }

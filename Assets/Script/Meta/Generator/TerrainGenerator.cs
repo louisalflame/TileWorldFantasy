@@ -1,4 +1,4 @@
-﻿
+
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -24,11 +24,8 @@ public class TerrainGenerator : ITerrainGenerator
     private float _xOffset;
     private float _yOffset;
      
-    private IRandomPointGenerator _randPointGen = new RandomPointGenerator();
-    private float[] _localAreaMap;
-
     private float[] _heightMap;
-    private NoiseUtility.PreparedFractal _legacyNoise, _continents, _regions, _ridges, _details;
+    private NoiseUtility.PreparedFractal _continents, _regions, _ridges, _details;
     public float[] HeightMap {
         get { return _heightMap; }
     }
@@ -55,30 +52,12 @@ public class TerrainGenerator : ITerrainGenerator
 
         _heightMap = new float[_width * _height];
 
-        _legacyNoise = _continents = _regions = _ridges = _details = null;
-        if (_para.USE_LAYERED_TERRAIN)
-        {
-            _continents = Prepare(_para.CONTINENTS);
-            _regions = Prepare(_para.MOUNTAIN_REGIONS);
-            _ridges = _para.MOUNTAIN_HEIGHT > 0f ? Prepare(_para.RIDGES) : null;
-            _details = _para.PLAIN_DETAIL_HEIGHT > 0f || _para.MOUNTAIN_DETAIL_HEIGHT > 0f
-                ? Prepare(_para.DETAILS) : null;
-            _localAreaMap = null;
-        }
-        else
-        {
-            _legacyNoise = new NoiseUtility.PreparedFractal(_para.SCALE, _para.FREQ_COUNT_TIMES,
-                _para.FREQ_GROW_FACTOR, 1f / _para.FREQ_GROW_FACTOR);
-            var genLocalMonad = new BlockMonad<float[]>(r =>
-                _randPointGen.GenerateRandomLocalAreaMap(width, height, _para.RANDOM_POINT_GEN_PARA, r));
-            yield return genLocalMonad.Do();
-            if (genLocalMonad.Error != null)
-            {
-                ret.Fail(genLocalMonad.Error);
-                yield break;
-            }
-            _localAreaMap = genLocalMonad.Result;
-        }
+        _continents = Prepare(_para.CONTINENTS);
+        _regions = Prepare(_para.MOUNTAIN_REGIONS);
+        _ridges = _para.MOUNTAIN_HEIGHT > 0f ? Prepare(_para.RIDGES) : null;
+        _details = _para.PLAIN_DETAIL_HEIGHT > 0f || _para.MOUNTAIN_DETAIL_HEIGHT > 0f
+            ? Prepare(_para.DETAILS) : null;
+        _sleepCount = 0;
 
         yield return _GenerateHeightMap();
 
@@ -91,8 +70,6 @@ public class TerrainGenerator : ITerrainGenerator
         {
             for (int y = 0; y < _height; y++)
             {
-                float xCoord = (float)x / _width;
-                float yCoord = (float)y / _height;
                 int idx = MathUtility.MapIndex(x, y, _height);
 
                 // Both resolutions sample the same closed world domain, including all four edges.
@@ -102,8 +79,7 @@ public class TerrainGenerator : ITerrainGenerator
                     Mathf.Min(worldY, _para.WORLD_SCALE - worldY));
                 // Fixed ocean cells need neither terrain nor coast noise.
                 var sample = distance <= _para.OCEAN_BORDER_WIDTH ? _para.OCEAN_FLOOR_HEIGHT
-                    : _para.USE_LAYERED_TERRAIN ? _CountLayeredHeight(worldX, worldY)
-                    : _CountPerlinNoise(idx, xCoord, yCoord);
+                    : _CountLayeredHeight(worldX, worldY);
 
                 _heightMap[idx] = _ApplyOceanBorder(sample, worldX, worldY, distance);
 
@@ -114,21 +90,6 @@ public class TerrainGenerator : ITerrainGenerator
                 }
             }
         }
-    }
-
-    private float _CountPerlinNoise(int idx, float xCoord, float yCoord)
-    {
-        float sample = 0f;
-
-        sample += _legacyNoise.Sample(xCoord, yCoord, _xOffset, _yOffset);
-
-        sample += _localAreaMap[idx];
-
-        // Local uplift can exceed one; clamp before fractional powers.
-        sample = Mathf.Pow(Mathf.Clamp01(sample), _para.LOW_GROUND_FACTOR);
-        sample = 1 - Mathf.Pow(1 - sample, _para.HIGH_MOUNTAIN_FACTOR);
-
-        return sample;
     }
 
     private static NoiseUtility.PreparedFractal Prepare(TerrainNoiseLayer layer)

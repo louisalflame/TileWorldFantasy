@@ -7,11 +7,11 @@ using UnityEngine;
 [Serializable]
 public class WorldGenerationSnapshot
 {
-    public int Version = 1;
+    public int Version = 2;
     public int Seed;
     public int Width;
     public int Height;
-    public string GeneratorVersion = "layered-world-v1";
+    public string GeneratorVersion = "climate-drainage-v3";
     public int[] Roots;
     public WorldSettingsNode[] Nodes;
 }
@@ -161,7 +161,7 @@ public sealed class WorldMapLibrary
 
     public static void ValidateSnapshot(WorldGenerationSnapshot settings)
     {
-        if (settings == null || settings.Version != 1 || string.IsNullOrEmpty(settings.GeneratorVersion) ||
+        if (settings == null || settings.Version != 2 || string.IsNullOrEmpty(settings.GeneratorVersion) ||
             settings.Roots == null || settings.Roots.Length != 11 || settings.Nodes == null || settings.Nodes.Length == 0)
             throw new InvalidDataException("生成設定快照不完整或版本不支援。");
         GenerationValidation.CellCount(settings.Width, settings.Height);

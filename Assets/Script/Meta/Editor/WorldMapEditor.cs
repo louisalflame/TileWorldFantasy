@@ -636,6 +636,7 @@ public partial class WorldMapEditor : EditorWindow
             {
                 _serializedObj.ApplyModifiedProperties();
             }
+            _DrawRiverParameters();
             _DrawCoastParameters();
         }
         catch(System.Exception e)
@@ -643,6 +644,28 @@ public partial class WorldMapEditor : EditorWindow
             Debug.LogError(e);
         }
         finally { EditorGUILayout.EndScrollView(); }
+    }
+
+    private bool _showRiverParameters = true;
+
+    private void _DrawRiverParameters()
+    {
+        if (_paramRain == null) return;
+        _showRiverParameters = EditorGUILayout.Foldout(_showRiverParameters, "本次生成使用的河流參數", true);
+        if (!_showRiverParameters) return;
+        EditorGUILayout.HelpBox((AssetDatabase.Contains(_paramRain)
+            ? "目前使用：指定的河流參數資產。下方修改會儲存到該資產，支援復原。"
+            : "目前使用：存檔／獨立設定副本。修改 Project 裡的參數資產不會套用到這份副本，請直接調整下方數值。") +
+            "修改後按 Create 重新生成；切換 River 預覽不會重新計算河流。", MessageType.Info);
+        using (var settings = new SerializedObject(_paramRain))
+        {
+            settings.Update();
+            foreach (string name in new[] { "MIN_CATCHMENT", "MIN_HEADWATER_LENGTH", "FLOW_CONVERGENCE", "WIDTH_SCALE", "MAX_WIDTH", "SLOPE_NARROWING" })
+                EditorGUILayout.PropertyField(settings.FindProperty(name));
+            settings.ApplyModifiedProperties();
+        }
+        try { GenerationValidation.Rain(_paramRain); }
+        catch (System.ArgumentException e) { EditorGUILayout.HelpBox(e.Message, MessageType.Error); }
     }
 
     private bool _showCoastParameters = true;
@@ -655,7 +678,7 @@ public partial class WorldMapEditor : EditorWindow
         EditorGUILayout.HelpBox((AssetDatabase.Contains(_paramTerrain) ? "以下欄位會編輯目前指定的地形參數資產，支援復原。" :
             "目前編輯的是載入設定的獨立副本，不會覆寫原參數資產。") + "分層波長與海岸寬度除以 WORLD SCALE 就是地圖比例；" +
             "只改地圖長寬可提高同一世界的解析度。" +
-            "生態高度分段、預覽色階與河流終點仍需另行設定。將滑鼠停在欄位標籤上可查看中文說明。", MessageType.Info);
+            "生態高度分段與預覽色階需配合海平面；河流直接使用地形海平面。將滑鼠停在欄位標籤上可查看中文說明。", MessageType.Info);
         using (var settings = new SerializedObject(_paramTerrain))
         {
             settings.Update();
@@ -693,7 +716,7 @@ public partial class WorldMapEditor : EditorWindow
             GenerationValidation.Mana(_paramMana);
             GenerationValidation.Rain(_paramRain);
             GenerationValidation.Population(_paramPopulation);
-            new BasicBiomeIdentifier(_biomeDistribution);
+            ClimateCoverage.ValidateCapacity(_width, _height, _biomeDistribution, _paramTerrain);
         }
         catch (System.ArgumentException e)
         {
@@ -718,6 +741,8 @@ public partial class WorldMapEditor : EditorWindow
         using (var generationSettings = WorldSettingsSnapshot.Restore(captured))
         {
             int mapWidth = captured.Width, mapHeight = captured.Height, mapSeed = captured.Seed;
+            ClimateCoverage.ValidateCapacity(mapWidth, mapHeight, (BiomeDistribution)generationSettings.Roots[6],
+                (TerrainParameter)generationSettings.Roots[0]);
             Random.InitState(mapSeed);
 
             var genTerrainMonad = new BlockMonad<float[]>(r =>
@@ -765,13 +790,16 @@ public partial class WorldMapEditor : EditorWindow
             var temperatureMap = genTemperatureMonad.Result;
             var manaMap = genManaMonad.Result;
 
+            yield return ClimateCoverage.Apply(mapWidth, mapHeight, terrainMap, humidityMap, temperatureMap,
+                (BiomeDistribution)generationSettings.Roots[6], (TerrainParameter)generationSettings.Roots[0]);
+
             var genRiverMonad = new BlockMonad<float[]>(r =>
                 _riverGen.GenerateRiverMap(
                     mapWidth,
                     mapHeight,
                     terrainMap,
                     (RainParameter)generationSettings.Roots[4],
-                    r));
+                    r, ((TerrainParameter)generationSettings.Roots[0]).SEA_LEVEL));
             Debug.Log("start genRiverMonad");
             yield return genRiverMonad.Do();
             var riverMap = genRiverMonad.Result;
@@ -821,7 +849,8 @@ public partial class WorldMapEditor : EditorWindow
                 Width = mapWidth,
                 Height = mapHeight,
             };
-            _noticeTxt = "New world created.";
+            _noticeTxt = "New world created. 本次河流 MIN_CATCHMENT = " +
+                ((RainParameter)generationSettings.Roots[4]).MIN_CATCHMENT + "。";
             _generatedSettings = captured;
             if (string.IsNullOrEmpty(_currentSaveId)) _saveName = "地圖 " + mapSeed;
             _ReleasePreviewTexture();

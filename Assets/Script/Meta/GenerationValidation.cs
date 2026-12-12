@@ -39,31 +39,20 @@ public static class GenerationValidation
     {
         if (parameter == null) throw new ArgumentNullException("parameter");
         Positive(parameter.WORLD_SCALE, "世界基準尺度");
-        if (parameter.USE_LAYERED_TERRAIN)
-        {
-            TerrainLayer(parameter.CONTINENTS);
-            TerrainLayer(parameter.MOUNTAIN_REGIONS);
-            TerrainLayer(parameter.RIDGES);
-            TerrainLayer(parameter.DETAILS);
-            UnitValue(parameter.LAND_THRESHOLD, "海陸門檻");
-            UnitValue(parameter.CONTINENT_RELIEF, "大陸高度幅度");
-            UnitValue(parameter.BASE_LAND_HEIGHT, "基準陸地高度");
-            UnitValue(parameter.MOUNTAIN_THRESHOLD, "山區門檻");
-            UnitValue(parameter.MOUNTAIN_HEIGHT, "山脈高度");
-            UnitValue(parameter.PLAIN_DETAIL_HEIGHT, "平原細節幅度");
-            UnitValue(parameter.MOUNTAIN_DETAIL_HEIGHT, "山區細節幅度");
-            Positive(parameter.LAND_BLEND_HEIGHT, "海岸緩衝高度");
-            Positive(parameter.MOUNTAIN_BLEND, "山區過渡範圍");
-            Positive(parameter.RIDGE_SHARPNESS, "山稜尖銳程度");
-        }
-        else
-        {
-            Noise(parameter.FREQ_COUNT_TIMES, parameter.FREQ_GROW_FACTOR);
-            RandomPoints(parameter.RANDOM_POINT_GEN_PARA);
-            Positive(parameter.SCALE, "舊版地形頻率");
-            Positive(parameter.LOW_GROUND_FACTOR, "舊版低地次方");
-            Positive(parameter.HIGH_MOUNTAIN_FACTOR, "舊版高地次方");
-        }
+        TerrainLayer(parameter.CONTINENTS);
+        TerrainLayer(parameter.MOUNTAIN_REGIONS);
+        TerrainLayer(parameter.RIDGES);
+        TerrainLayer(parameter.DETAILS);
+        UnitValue(parameter.LAND_THRESHOLD, "海陸門檻");
+        UnitValue(parameter.CONTINENT_RELIEF, "大陸高度幅度");
+        UnitValue(parameter.BASE_LAND_HEIGHT, "基準陸地高度");
+        UnitValue(parameter.MOUNTAIN_THRESHOLD, "山區門檻");
+        UnitValue(parameter.MOUNTAIN_HEIGHT, "山脈高度");
+        UnitValue(parameter.PLAIN_DETAIL_HEIGHT, "平原細節幅度");
+        UnitValue(parameter.MOUNTAIN_DETAIL_HEIGHT, "山區細節幅度");
+        Positive(parameter.LAND_BLEND_HEIGHT, "海岸緩衝高度");
+        Positive(parameter.MOUNTAIN_BLEND, "山區過渡範圍");
+        Positive(parameter.RIDGE_SHARPNESS, "山稜尖銳程度");
         UnitValue(parameter.SEA_LEVEL, "海平面");
         UnitValue(parameter.OCEAN_FLOOR_HEIGHT, "海底高度");
         if (parameter.OCEAN_FLOOR_HEIGHT >= parameter.SEA_LEVEL)
@@ -99,11 +88,15 @@ public static class GenerationValidation
     public static void Rain(RainParameter parameter)
     {
         if (parameter == null) throw new ArgumentNullException("parameter");
-        UnitValue(parameter.HEIGHT_LOCATIONS, "river source fraction");
-        UnitValue(parameter.RIVER_END_HEIGHT, "river end height");
-        Finite(parameter.RIVER_AVERAGE_FACTOR, "river average factor");
-        if (parameter.RIVER_LENGTH < 0 || parameter.RIVER_AVERAGE_FACTOR <= 0f)
-            throw new ArgumentException("River length must be nonnegative and average factor must be positive.");
+        Positive(parameter.MIN_CATCHMENT, "最小集水量");
+        Finite(parameter.MIN_HEADWATER_LENGTH, "源頭支流最短長度");
+        if (parameter.MIN_HEADWATER_LENGTH < 0f) throw new ArgumentException("源頭支流最短長度不可為負數。");
+        UnitValue(parameter.FLOW_CONVERGENCE, "匯流傾向");
+        Positive(parameter.WIDTH_SCALE, "河寬比例");
+        Finite(parameter.MAX_WIDTH, "最大河寬");
+        Finite(parameter.SLOPE_NARROWING, "坡度縮減強度");
+        if (parameter.MAX_WIDTH < 1f || parameter.MAX_WIDTH > 128f || parameter.SLOPE_NARROWING < 0f)
+            throw new ArgumentException("最大河寬必須為 1～128 格，坡度縮減強度不可為負數。");
     }
 
     public static void Population(PopulationParameter parameter)

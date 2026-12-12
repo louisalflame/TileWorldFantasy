@@ -1,13 +1,10 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 [CreateAssetMenu(menuName = "World/ParamTerrain", order = 11)]
 public class TerrainParameter : ScriptableObject
 {
-    [Tooltip("啟用大陸、山區、山脈與細節分層。關閉時使用舊版 Perlin 與局部隆起；外海規則仍生效。")]
-    public bool USE_LAYERED_TERRAIN = true;
-
     [Min(1f), Tooltip("固定世界的基準尺度，預設 256。波長與海岸寬度除以此值就是占整張地圖的比例，例如寬度 20 約占 7.8%。保持此值與 seed 不變，只改地圖長寬即可提高取樣解析度。")]
     public float WORLD_SCALE = 256f;
 
@@ -42,25 +39,8 @@ public class TerrainParameter : ScriptableObject
     [Range(0f, 1f), Tooltip("山區細節的最大正負起伏。與平原幅度之間依山區分布平滑混合。")]
     public float MOUNTAIN_DETAIL_HEIGHT = 0.06f;
 
-    [Header("舊版地形（關閉分層時使用）")]
-    [Tooltip("舊版基礎噪聲在整張地圖上的頻率。越大，地形越細碎。")]
-    public float SCALE;
-    [Tooltip("舊版低地高度曲線的次方，必須大於零。")]
-    public float LOW_GROUND_FACTOR;
-    [Tooltip("舊版高地高度曲線的次方，必須大於零。")]
-    public float HIGH_MOUNTAIN_FACTOR;
-
-    [Tooltip("舊版 Perlin 疊加層數。越多越細緻，也會增加生成成本。")]
-    public int FREQ_COUNT_TIMES;
-    [Tooltip("舊版每層頻率的倍數，振幅取頻率的倒數。")]
-    public int FREQ_GROW_FACTOR;
-
-    // Retain serialized legacy values without applying the old radial falloff.
-    [HideInInspector] public float SURROUND_DOWN_OFFSET;
-    [HideInInspector] public float SURROUND_DOWN_SPEED;
-
     [Header("外海與海岸")]
-    [Range(0f, 1f), Tooltip("分層地形的海平面，也是海底高度的上限。生態高度分段、預覽色階與河流終點仍需另外設定。")]
+    [Range(0f, 1f), Tooltip("分層地形的海平面，也是海底高度的上限。生態高度分段與預覽色階需另外設定；河流共用此海平面。")]
     public float SEA_LEVEL = 0.23f;
     [Range(0f, 1f), Tooltip("固定外海帶的高度，必須嚴格低於海平面。")]
     public float OCEAN_FLOOR_HEIGHT = 0.05f;
@@ -72,9 +52,6 @@ public class TerrainParameter : ScriptableObject
     public float COAST_NOISE_AMPLITUDE = 8f;
     [Min(0.01f), Tooltip("海岸噪聲的基準波長，占單邊比例為此值／WORLD SCALE。越大，海岸彎曲越寬廣；改變解析度不會改變輪廓。")]
     public float COAST_NOISE_SCALE = 40f;
-
-    [Tooltip("舊版局部隆起參數。分層模式不使用，也不需要指定。")]
-    public RandomPointParameter RANDOM_POINT_GEN_PARA;
 }
 
 [System.Serializable]
