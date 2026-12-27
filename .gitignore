@@ -19,6 +19,9 @@
 ExportedObj/
 .consulo/
 *.csproj
+!/WorldLab/*/*.csproj
+/WorldLab/**/bin/
+/WorldLab/**/obj/
 *.unityproj
 *.sln
 *.slnx

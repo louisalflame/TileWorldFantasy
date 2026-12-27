@@ -1,7 +1,50 @@
 # TileWorldFantasy
 
-Procedural world generation and parameter editing prototype, using Unity **6000.0.76f1**.
+Procedural fantasy map generator with a local web preview and a reusable C# library.
 Read [AGENTS.md](AGENTS.md) and [the project status](docs/PROJECT_STATUS.md) before changing the project.
+
+## Web preview · 繪境
+
+On Windows with the .NET 8 SDK, double-click [Start-WorldLab.cmd](Start-WorldLab.cmd).
+Alternatively run `dotnet run --project WorldLab/Web -c Release` from this directory and
+open [the local map](http://127.0.0.1:5274/). No Unity installation or Node build is needed.
+Keep the server running while using the page. Press Ctrl+C in its console to stop it.
+
+Pick a group in the sidebar, adjust its settings and press **重新生成** or roll the dice for
+a new seed. Use **河湖** to tune erosion, streams and lakes. Under **日常探索**, select
+**水系** for water depth and catchments. Under **生成機制分析**, select **侵蝕** for
+incision in metres. Each group remembers its last layer until reload. In **自然地形** and **海拔**,
+toggle **侵蝕前地形** to see the original terrain. Pan, zoom and export the current layer as PNG.
+
+Use **氣候** to change the temperature gradient, prevailing wind, moisture supply and
+orographic rainfall. Under **日常探索**, hover over **氣溫**, **降雨** or **空氣濕度** maps
+to read annual mean temperature, annual precipitation and relative humidity together.
+Reverse the wind and regenerate to compare rain shadows. Adjust **蒸發強度** to see
+how runoff, lake levels and river discharge respond. In **水系**, purple lakes have no
+outflow and teal lakes spill downstream. **水分收支** under **生成機制分析** shows
+annual rainfall minus potential evaporation. Terrain incision remains fixed across climates.
+
+Select **土壤濕度** for a 0–100 soil moisture index or **生態分布** for terrestrial
+biomes. The **生態** sidebar controls soil retention and nearby river and lake influence.
+Click a biome's color swatch to isolate its distribution and click again to restore the map.
+Biome percentages exclude oceans and lakes. The web preview has no biome quotas.
+
+**自然地形** uses the generated biomes and soil moisture to color the land, with
+shaded relief and softer transitions between habitats. Hover for the local biome and
+soil index. **侵蝕前地形** keeps elevation colors because ecology is computed after erosion.
+
+Adjust continental elongation, clustering and baseline land coverage in **大陸**. Tune
+shoreline detail, peninsula reach and island density in **海岸**. Compare the same world
+using **細化前** and **細化後**.
+Both views use the same plate geometry and natural mountain belts. Tune belt width,
+continuity and relative age. Use **構造升降** to inspect height changes relative to
+stationary plates in the selected view.
+Follow the [generation roadmap](https://github.com/louisalflame/TileWorldFantasy/issues/1).
+See [WorldLab notes](WorldLab/README.md) for the core API, units and limitations.
+
+## Unity editor · existing workflow
+
+The rest of this README describes the original Unity **6000.0.76f1** workflow.
 Open **Editor > WorldMapEditor** to configure, generate, preview and save a world.
 
 ## Terrain

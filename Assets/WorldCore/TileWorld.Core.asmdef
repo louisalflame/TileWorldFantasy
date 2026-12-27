@@ -1,0 +1,5 @@
+{
+    "name": "TileWorld.Core",
+    "rootNamespace": "TileWorld.Core",
+    "noEngineReferences": true
+}

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>繪境 · TileWorld Fantasy</title>
+  <link rel="stylesheet" href="style.css?v=landcover">
+  <script defer src="natural.js?v=landcover"></script>
+  <script defer src="map.js?v=landcover"></script>
+  <script defer src="plates.js"></script>
+  <script defer src="app.js?v=ecology"></script>
+</head>
+<body>
+<header>
+  <svg class="brand" viewBox="0 0 42 36" aria-hidden="true"><path d="m2 28 12-18 5 8L27 4l13 24H2Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="m14 28 9-16 4 7 3-3 6 12Z" fill="currentColor"/><circle cx="7" cy="6" r="3" fill="#ffd38a"/><path d="M7 33h28" stroke="currentColor" stroke-width="2"/></svg>
+  <h1>繪境</h1><span class="subtitle">TileWorld Fantasy</span>
+  <button id="download" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>匯出 PNG</button>
+</header>
+<main>
+  <aside>
+    <form id="parameters">
+      <div class="heading"><h2>世界設定</h2><button type="button" id="reset">全部重設</button></div>
+      <label for="seed">世界種子</label>
+      <div class="entry"><input id="seed" name="seed" aria-label="世界種子" type="number" min="-2147483648" max="2147483647" required>
+        <button type="button" id="shuffle" title="隨機種子並生成" aria-label="隨機種子並生成">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path stroke-width="3.5" d="M7.5 7.5h.01M16.5 7.5h.01M7.5 16.5h.01M16.5 16.5h.01M12 12h.01"/></svg>
+        </button>
+      </div>
+      <input type="hidden" name="terrainMode" id="terrainMode">
+      <div id="groups" role="group" aria-label="參數分類">
+        <button type="button" aria-controls="general" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>世界</button>
+        <button type="button" aria-controls="continents" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m3 6 5-3 7 3 6-3v15l-6 3-7-3-5 3Zm5-3v15m7-12v15"/></svg>大陸</button>
+        <button type="button" aria-controls="coasts" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 8q3-3 6 0t6 0 6 0M3 13q3-3 6 0t6 0 6 0M3 18q3-3 6 0t6 0 6 0"/></svg>海岸</button>
+        <button type="button" aria-controls="tectonics" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>板塊</button>
+        <button type="button" aria-controls="belts" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 19 9 6l7 13ZM12 11l4-7 7 15h-7M6 12l3 1 2-2"/></svg>山系</button>
+        <button type="button" aria-controls="water" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M19 14a7 7 0 0 1-14 0c0-4 7-12 7-12s7 8 7 12ZM9 14q0 3 3 3"/></svg>河湖</button>
+        <button type="button" aria-controls="climate" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M6 15a4 4 0 0 1 0-8 6 6 0 0 1 11.6 1A3.5 3.5 0 1 1 18 15ZM8 18l-1 2m6-2-1 3m6-3-1 2"/></svg>氣候</button>
+        <button type="button" aria-controls="ecology" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 15C1 5 13 6 21 3c0 10-2 18-14 15M3 21l12-12"/></svg>生態</button>
+      </div>
+      <div id="panels">
+      <fieldset id="general" hidden><legend>世界尺度與海平面</legend>
+      <div class="sizes">
+        <label>東西寬度 <span>km</span><input name="widthKm" type="number" min="600" max="12000" required></label>
+        <label>南北長度 <span>km</span><input name="heightKm" type="number" min="600" max="12000" required></label>
+      </div>
+      </fieldset>
+      <fieldset id="continents" hidden><legend>大陸輪廓</legend><small>基準以海平面升降 0 m、無板塊運動估算。外海過寬會限制可用面積。</small></fieldset>
+      <div id="coasts" hidden>
+        <div id="comparison" role="group" aria-label="同種子海岸比較">
+          <span>海岸比較</span>
+          <button type="button" data-mode="5" aria-pressed="false">細化前</button>
+          <button type="button" data-mode="6" aria-pressed="true">細化後</button>
+          <span id="delta"></span>
+        </div>
+        <fieldset id="shores"><legend>海岸與群島</legend><small id="shoreNote"></small></fieldset>
+      </div>
+      <fieldset id="tectonics" hidden><legend>板塊與造山</legend><small>活動強度為零時，所有板塊停止升降。</small></fieldset>
+      <fieldset id="belts" hidden><legend>山系與山稜</legend><small>降低連續度可增加山口與島嶼間隔。老化程度越高，主峰越低緩。</small></fieldset>
+      <div id="water" hidden>
+        <fieldset id="hydrology"><legend>侵蝕與河湖</legend><small>以年逕流 350 mm 換算等效集水面積。門檻越低，支流越多。到「氣候」調整降雨與蒸發。</small></fieldset>
+        <div id="waterStats" hidden>
+          <div>湖泊總數<strong id="lakeCount"></strong></div>
+          <div>其中內流湖<strong id="closedLakes"></strong></div>
+          <div>湖面總面積<strong id="lakeArea"></strong></div>
+          <div>可見河道總長<strong id="riverLength"></strong></div>
+          <div>年均入海流量<strong id="oceanFlow"></strong></div>
+        </div>
+      </div>
+      <fieldset id="climate" hidden><legend>氣溫與水氣</legend><small>箭頭表示風吹往的方向。試著提高蒸發強度，在「水系」觀察河道與湖面變化。</small></fieldset>
+      <div id="ecology">
+        <fieldset id="soilControls"><legend>土壤與植被</legend><small>保水力影響全境。河湖補水主要影響河谷與湖岸，越過陡坡後效果減弱。</small></fieldset>
+        <div id="biomeStats" hidden>
+          <div class="biomeHeading">陸地生態占比<button type="button" id="allBiomes">顯示全部</button></div>
+          <div id="biomeList" role="group" aria-label="點選生態以凸顯分布"></div>
+        </div>
+      </div>
+      </div>
+      <div class="actions">
+        <button id="generate" type="submit" disabled><svg viewBox="0 0 24 24"><path d="M20 9a8 8 0 0 0-14-3L3 9m0-6v6h6M4 15a8 8 0 0 0 14 3l3-3m0 6v-6h-6"/></svg>重新生成</button>
+        <div id="status" role="status">正在載入世界設定…</div>
+      </div>
+    </form>
+  </aside>
+  <section class="viewer" aria-label="地圖預覽">
+    <nav aria-label="地圖圖層">
+      <div id="modes">
+        <div id="layerGroups" role="group" aria-label="圖層分類">
+          <button id="exploreButton" aria-controls="exploreLayers" aria-pressed="true">日常探索</button>
+          <button id="analysisButton" aria-controls="analysisLayers" aria-pressed="false">生成機制分析</button>
+        </div>
+        <div class="layerSet" id="exploreLayers" role="group" aria-labelledby="exploreButton">
+          <button data-layer="natural" aria-pressed="true">自然地形</button>
+          <button data-layer="elevation" aria-pressed="false">海拔</button>
+          <button data-layer="water" aria-pressed="false">水系</button>
+          <button data-layer="temperature" aria-pressed="false">氣溫</button>
+          <button data-layer="rainfall" aria-pressed="false">降雨</button>
+          <button data-layer="humidity" aria-pressed="false">空氣濕度</button>
+          <button data-layer="soil" aria-pressed="false">土壤濕度</button>
+          <button data-layer="biome" aria-pressed="false">生態分布</button>
+        </div>
+        <div class="layerSet" id="analysisLayers" role="group" aria-labelledby="analysisButton" hidden>
+          <button data-layer="crust" aria-pressed="true">地殼</button>
+          <button data-layer="plates" aria-pressed="false">板塊</button>
+          <button data-layer="relief" aria-pressed="false">構造升降</button>
+          <button data-layer="erosion" aria-pressed="false">侵蝕</button>
+          <button data-layer="balance" aria-pressed="false">水分收支</button>
+        </div>
+      </div>
+      <div class="options">
+      <label class="toggle"><input id="rivers" type="checkbox" checked>河流</label>
+      <label class="toggle"><input id="lakes" type="checkbox" checked>湖泊</label>
+      <label class="toggle"><input id="before" type="checkbox">侵蝕前地形</label>
+      <label class="toggle" hidden><input id="boundaries" type="checkbox" checked>交界</label>
+      <label class="toggle" hidden><input id="arrows" type="checkbox" checked>箭頭</label>
+      <label class="toggle" hidden><input id="reliefEdges" type="checkbox" checked>板塊交界</label>
+      <span id="mapSeed"></span>
+      </div>
+    </nav>
+    <div id="stage">
+      <canvas id="map" width="1" height="1" aria-label="地圖，可用滾輪縮放、拖曳移動"></canvas>
+      <div class="compass" aria-label="北方朝上">N<svg viewBox="0 0 30 42"><path d="M15 0 3 39l12-9 12 9Z" fill="currentColor"/><path d="M15 5v23l9 7Z" fill="#345367"/></svg></div>
+      <div class="zoom">
+        <button id="plus" aria-label="放大">+</button><button id="minus" aria-label="縮小">−</button>
+        <button id="fit" title="符合視窗" aria-label="符合視窗"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      </div>
+      <div id="scale"></div>
+      <div id="legend"></div>
+      <div id="loading" hidden>生成中…</div>
+    </div>
+    <footer><span id="overview"></span><span id="inspect"></span></footer>
+  </section>
+</main>
+<dialog id="export" aria-label="匯出地圖">
+  <div class="heading"><h2>匯出地圖</h2><form method="dialog"><button>關閉</button></form></div>
+  <img id="preview" alt="目前圖層的完整 PNG 地圖">
+  <div class="entry"><span id="dimensions"></span><a id="save">下載 PNG</a></div>
+</dialog>
+</body>
+</html>

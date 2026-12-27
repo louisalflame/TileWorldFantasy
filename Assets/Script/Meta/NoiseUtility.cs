@@ -99,7 +99,7 @@ public static class MathUtility
 
     public static int MapIndex(int x, int y, int height)
     {
-        return x * height + y;
+        return TileWorld.Core.MathUtility.MapIndex(x, y, height);
     }
 }
 
