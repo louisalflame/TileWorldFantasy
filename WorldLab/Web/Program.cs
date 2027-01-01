@@ -19,7 +19,8 @@ app.MapGet("/api/defaults", () => WorldSettings.Default);
 // This is a single-user local tool. Bound concurrent allocations during repeated requests.
 var slot = new SemaphoreSlim(1);
 app.MapPost("/api/world", async (WorldSettings settings, bool? plates, bool? crust, bool? relief, bool? water,
-    bool? climate, bool? balance, bool? ecology, CancellationToken token) =>
+    bool? climate, bool? balance, bool? ecology, bool? watersheds, bool? sediment,
+    bool? seafloor, bool? aquatic, bool? landmasses, bool? terrainZones, bool? resources, bool? magic, CancellationToken token) =>
 {
     if (plates != true && settings.PlateCount == 0)
         settings.PlateCount = WorldSettings.Default.PlateCount;
@@ -32,8 +33,10 @@ app.MapPost("/api/world", async (WorldSettings settings, bool? plates, bool? cru
         // Keep square sample spacing even when the physical aspect ratio changes.
         double scale = 1152.0 / Math.Max(settings.WidthKm, settings.HeightKm);
         var raster = new WorldRaster(field, 1 + (int)Math.Round(settings.WidthKm * scale),
-            1 + (int)Math.Round(settings.HeightKm * scale), token, water == true, climate == true, balance == true, ecology == true);
-        return Results.Bytes(Pack(raster, plates == true ? field : null, crust == true, relief == true), "application/octet-stream");
+            1 + (int)Math.Round(settings.HeightKm * scale), token, water == true, climate == true, balance == true,
+            ecology == true, watersheds == true, sediment == true || magic == true, seafloor == true, aquatic == true, landmasses == true,
+            terrainZones == true, resources == true, magic == true);
+        return Results.Bytes(Pack(raster, plates == true || resources == true || magic == true ? field : null, crust == true, relief == true), "application/octet-stream");
     }
     finally { slot.Release(); }
 });
@@ -51,12 +54,19 @@ app.Run();
 // float32 fields (mm/year, % RH). balance=true includes climate, potential
 // evaporation, runoff and flow. ecology=true includes balance, soil moisture
 // (float32), biome and water bonus (bytes) before optional plate IDs, crust, signed
-// displacement in whole metres, feature IDs and UTF-8 metadata.
+// displacement in whole metres and feature IDs. Optional watershed arrays
+// follow all raster fields. Sediment adds thickness, load and landform flags
+// after the optional watershed arrays. Seafloor forms, aquatic and coastal habitats
+// follow before UTF-8 metadata. Aquatic habitats imply watershed arrays.
+// Landmasses imply ecology and append one Int32 peak index per sample before metadata.
+// Terrain zones imply landmasses and append one byte per sample.
+// Magic includes sediment and plates, with concentration bytes just before metadata.
 static byte[] Pack(WorldRaster raster, WorldField? field, bool crust, bool relief)
 {
     if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException();
     var plates = field?.Tectonics.Plates;
     var water = raster.Hydrology;
+    var sediment = water?.Sediment;
     var climate = raster.Climate;
     var ecology = raster.Ecology;
     bool balanced = water?.FlowM3S != null;
@@ -67,16 +77,30 @@ static byte[] Pack(WorldRaster raster, WorldField? field, bool crust, bool relie
     if (plates != null)
     {
         var boundaries = plates.Select(a => plates.Select(b => PlateField.Classify(a, b)));
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        metadata = balanced
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) {
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        };
+        var landRegions = raster.Landmasses?.Regions;
+        metadata = sediment != null
             ? JsonSerializer.SerializeToUtf8Bytes(new { plates, boundaries, field!.BaselineLandPercent,
-                water!.LakeCount, water.LakeAreaKm2, water.ChannelKm, water.ClosedLakeCount, water.OceanInflowM3S }, options)
+                water!.LakeCount, water.LakeAreaKm2, water.ChannelKm, water.ClosedLakeCount, water.OceanInflowM3S,
+                sediment.SupplyKm3, sediment.DepositedKm3, sediment.TrappedKm3, sediment.ExportedKm3,
+                volcanoes = raster.Volcanism.Sites, vents = raster.Volcanism.Vents, water.LavaPools, landRegions,
+                deposits = raster.Resources?.Deposits, leyLines = raster.Magic?.Lines, magicSources = raster.Magic?.Sources }, options)
+            : balanced
+            ? JsonSerializer.SerializeToUtf8Bytes(new { plates, boundaries, field!.BaselineLandPercent,
+                water!.LakeCount, water.LakeAreaKm2, water.ChannelKm, water.ClosedLakeCount, water.OceanInflowM3S, landRegions }, options)
             : water == null
             ? JsonSerializer.SerializeToUtf8Bytes(new { plates, boundaries, field!.BaselineLandPercent }, options)
             : JsonSerializer.SerializeToUtf8Bytes(new { plates, boundaries, field!.BaselineLandPercent,
                 water.LakeCount, water.LakeAreaKm2, water.ChannelKm }, options);
     }
-    var bytes = new byte[8 + n * (stride + (plates == null ? 0 : !crust ? 1 : relief ? 5 : 2)) + metadata.Length];
+    var watersheds = water?.Watersheds;
+    int end = 8 + n * (stride + (plates == null ? 0 : !crust ? 1 : relief ? 5 : 2));
+    var bytes = new byte[end + (watersheds == null ? 0 : 17 * n) + (sediment == null ? 0 : 9 * n)
+        + (raster.Seafloor == null ? 0 : n) + (raster.Aquatic == null ? 0 : 2 * n)
+        + (raster.Landmasses == null ? 0 : 4 * n) + (raster.TerrainZones == null ? 0 : n)
+        + (raster.Magic == null ? 0 : n) + metadata.Length];
     BitConverter.TryWriteBytes(bytes.AsSpan(), raster.Width);
     BitConverter.TryWriteBytes(bytes.AsSpan(4), raster.Height);
     var fields = MemoryMarshal.Cast<byte, float>(bytes.AsSpan(8, n * floatStride));
@@ -117,7 +141,46 @@ static byte[] Pack(WorldRaster raster, WorldField? field, bool crust, bool relie
             for (int i = 0; i < n; i++) delta[i] = checked((short)Math.Round(raster.TectonicM[i]));
             raster.Features.CopyTo(bytes, offset + n * 4);
         }
-        metadata.CopyTo(bytes, bytes.Length - metadata.Length);
     }
+    if (watersheds != null)
+    {
+        watersheds.StreamOrder.CopyTo(bytes, end);
+        var indices = MemoryMarshal.Cast<byte, int>(bytes.AsSpan(end + n, 3 * n * sizeof(int)));
+        water!.Receiver.CopyTo(indices);
+        watersheds.Outlet.CopyTo(indices[n..]);
+        watersheds.Source.CopyTo(indices[(2 * n)..]);
+        MemoryMarshal.AsBytes(watersheds.LengthKm.AsSpan()).CopyTo(bytes.AsSpan(end + 13 * n));
+        end += 17 * n;
+    }
+    if (sediment != null)
+    {
+        MemoryMarshal.AsBytes(sediment.ThicknessM.AsSpan()).CopyTo(bytes.AsSpan(end));
+        MemoryMarshal.AsBytes(sediment.LoadKm3.AsSpan()).CopyTo(bytes.AsSpan(end + 4 * n));
+        MemoryMarshal.AsBytes(sediment.Landforms.AsSpan()).CopyTo(bytes.AsSpan(end + 8 * n));
+        end += 9 * n;
+    }
+    if (raster.Seafloor != null)
+    {
+        MemoryMarshal.AsBytes(raster.Seafloor.Forms.AsSpan()).CopyTo(bytes.AsSpan(end));
+        end += n;
+    }
+    if (raster.Aquatic != null)
+    {
+        MemoryMarshal.AsBytes(raster.Aquatic.Habitats.AsSpan()).CopyTo(bytes.AsSpan(end));
+        MemoryMarshal.AsBytes(raster.Aquatic.Coasts.AsSpan()).CopyTo(bytes.AsSpan(end + n));
+        end += 2 * n;
+    }
+    if (raster.Landmasses != null)
+    {
+        MemoryMarshal.AsBytes(raster.Landmasses.PeakIndex.AsSpan()).CopyTo(bytes.AsSpan(end));
+        end += 4 * n;
+    }
+    if (raster.TerrainZones != null)
+    {
+        MemoryMarshal.AsBytes(raster.TerrainZones.Types.AsSpan()).CopyTo(bytes.AsSpan(end));
+        end += n;
+    }
+    if (raster.Magic != null) raster.Magic.Concentration.CopyTo(bytes, end);
+    metadata.CopyTo(bytes, bytes.Length - metadata.Length);
     return bytes;
 }

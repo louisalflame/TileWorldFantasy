@@ -10,6 +10,10 @@ using UnityEngine;
 using Utility;
 using Random = UnityEngine.Random;
 using Object = UnityEngine.Object;
+using LandBiome = TileWorld.Core.Biome;
+using TerrainZone = TileWorld.Core.TerrainZone;
+using Habitat = TileWorld.Core.AquaticHabitat;
+using Coast = TileWorld.Core.CoastalHabitat;
 
 public class WorldGenerationRegressionTests
 {
@@ -1385,6 +1389,7 @@ public class WorldGenerationRegressionTests
     public void Tectonics_FeaturesExplainDifferenceFromCrust(int seed, int mode)
     {
         var p = TileWorld.Core.WorldSettings.Default;
+        p.VolcanoDensity = 0; // Isolate plate uplift from the independent volcanic surface.
         p.Seed = seed;
         p.TerrainMode = mode;
         var active = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 193, 129);
@@ -1417,6 +1422,7 @@ public class WorldGenerationRegressionTests
     public void Tectonics_ConvergentRangesAndTrenchesCanBeAdjustedSeparately(int mode)
     {
         var p = TileWorld.Core.WorldSettings.Default;
+        p.VolcanoDensity = 0;
         p.TerrainMode = mode;
         p.MountainM = 0;
         var active = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 193, 129);
@@ -1655,6 +1661,472 @@ public class WorldGenerationRegressionTests
     }
 
     [Test]
+    public void TerrainZones_DistinguishElevationReliefAndEnclosure()
+    {
+        const int w = 81, h = 61;
+        var land = Enumerable.Repeat(LandBiome.Grassland, w * h).ToArray();
+        var bed = new float[land.Length];
+        TerrainZone Center(Func<int, int, float> surface)
+        {
+            for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+                bed[MathUtility.MapIndex(x, y, h)] = surface(x - w / 2, y - h / 2);
+            var masses = new TileWorld.Core.WorldLandmasses(w, h, 640, 480, land, bed);
+            var zones = new TileWorld.Core.WorldTerrainZones(w, h, 640, 480, bed, land, masses);
+            return zones.Types[MathUtility.MapIndex(w / 2, h / 2, h)];
+        }
+        Assert.That(Center((x, y) => 80), Is.EqualTo(TerrainZone.Plain));
+        Assert.That(Center((x, y) => 1600), Is.EqualTo(TerrainZone.Plateau));
+        Assert.That(Center((x, y) => 500 + x * 90), Is.EqualTo(TerrainZone.Hills));
+        Assert.That(Center((x, y) => 2500 - 420 * Math.Abs(x)), Is.EqualTo(TerrainZone.Mountains));
+        Assert.That(Center((x, y) => x * x + y * y < 36 ? 100 : 700), Is.EqualTo(TerrainZone.Basin));
+        Assert.That(Center((x, y) => Math.Abs(x) < 5 ? 100 : 700), Is.EqualTo(TerrainZone.Plain));
+    }
+
+    [Test]
+    public void TerrainZones_IgnoreSeaLakeAndNearbyIslandHeights()
+    {
+        const int w = 39, h = 29;
+        var biomes = new LandBiome[w * h];
+        var bed = Enumerable.Repeat(-4500f, w * h).ToArray();
+        for (int x = 2; x < w - 2; x++)
+        for (int y = 2; y < h - 2; y++)
+        {
+            if (x == 16) continue;
+            int i = MathUtility.MapIndex(x, y, h);
+            biomes[i] = x == 8 ? LandBiome.Lake : LandBiome.Grassland;
+            if (x != 8) bed[i] = x > 16 ? 2000 : 50;
+        }
+        var masses = new TileWorld.Core.WorldLandmasses(w, h, 152, 112, biomes, bed);
+        var zones = new TileWorld.Core.WorldTerrainZones(w, h, 152, 112, bed, biomes, masses);
+        for (int i = 0; i < bed.Length; i++)
+            Assert.That(zones.Types[i], Is.EqualTo(bed[i] < 0 ? TerrainZone.Water :
+                bed[i] > 1000 ? TerrainZone.Plateau : TerrainZone.Plain));
+    }
+
+    [Test]
+    public void TerrainZones_KeepFinalSurfaceAndClimateIntact()
+    {
+        var field = new TileWorld.Core.WorldField(TileWorld.Core.WorldSettings.Default);
+        TileWorld.Core.WorldRaster Generate(bool enabled) => new TileWorld.Core.WorldRaster(field, 241, 161,
+            sediment: true, landmasses: true, terrainZones: enabled);
+        var original = Generate(false);
+        var map = Generate(true);
+        Assert.That(original.TerrainZones, Is.Null);
+        CollectionAssert.AreEqual(original.Hydrology.BedM, map.Hydrology.BedM);
+        CollectionAssert.AreEqual(original.Ecology.Biomes, map.Ecology.Biomes);
+        CollectionAssert.AreEqual(original.Climate.RainfallMm, map.Climate.RainfallMm);
+        CollectionAssert.AreEqual(original.Landmasses.PeakIndex, map.Landmasses.PeakIndex);
+        CollectionAssert.AreEqual(map.TerrainZones.Types, Generate(true).TerrainZones.Types);
+        for (int i = 0; i < map.TerrainZones.Types.Length; i++)
+        {
+            bool wet = map.Hydrology.CatchmentKm2[i] == 0 || map.Hydrology.LakeDepthM[i] > 0;
+            if (wet != (map.TerrainZones.Types[i] == TerrainZone.Water)) Assert.Fail("Terrain mask at " + i);
+        }
+    }
+
+    [Test]
+    public void Resources_ReproducibleAndSeparateFromSurfaceGeneration()
+    {
+        var field = new TileWorld.Core.WorldField(TileWorld.Core.WorldSettings.Default);
+        TileWorld.Core.WorldRaster Generate(bool resources) => new TileWorld.Core.WorldRaster(field,
+            301, 201, sediment: true, seafloor: true, terrainZones: true, resources: resources);
+        var original = Generate(false);
+        var map = Generate(true);
+        var repeat = Generate(true).Resources.Deposits;
+        Assert.That(original.Resources, Is.Null);
+        CollectionAssert.AreEqual(original.Hydrology.BedM, map.Hydrology.BedM);
+        CollectionAssert.AreEqual(original.TerrainZones.Types, map.TerrainZones.Types);
+        CollectionAssert.AreEqual(original.Ecology.Biomes, map.Ecology.Biomes);
+        var deposits = map.Resources.Deposits;
+        Assert.That(deposits.Count, Is.EqualTo(repeat.Count));
+        Assert.That(deposits.Select(d => d.Kind).Distinct().Count(), Is.EqualTo(10));
+        Assert.That(deposits.Select(d => d.Size).Distinct().Count(), Is.EqualTo(3));
+        Assert.That(deposits.Select(d => d.Richness).Distinct().Count(), Is.EqualTo(3));
+        Assert.That(deposits.Select(d => d.Depth).Distinct().Count(), Is.EqualTo(3));
+        var layers = new byte[map.ElevationM.Length];
+        int shelfOil = 0, oceanMines = 0;
+        for (int j = 0; j < deposits.Count; j++)
+        {
+            var a = deposits[j];
+            var b = repeat[j];
+            Assert.AreEqual((a.Index, a.Kind, a.Size, a.Richness, a.Depth),
+                (b.Index, b.Kind, b.Size, b.Richness, b.Depth));
+            CollectionAssert.AreEqual(a.Cells, b.Cells);
+            Assert.That(a.Cells, Does.Contain(a.Index));
+            bool ocean = map.Ecology.Biomes[a.Index] == LandBiome.Ocean;
+            bool oil = a.Kind == TileWorld.Core.ResourceKind.Oil;
+            if (ocean)
+            {
+                if (oil) shelfOil++;
+                else
+                {
+                    oceanMines++;
+                    CollectionAssert.Contains(new[] { TileWorld.Core.ResourceKind.Iron, TileWorld.Core.ResourceKind.Copper,
+                        TileWorld.Core.ResourceKind.Gold, TileWorld.Core.ResourceKind.Silver, TileWorld.Core.ResourceKind.Sulfur }, a.Kind);
+                }
+            }
+            if (oil || ocean)
+                Assert.That(a.Depth, Is.Not.EqualTo(TileWorld.Core.DepositDepth.Exposed));
+            foreach (int i in a.Cells)
+            {
+                if ((layers[i] & (1 << (int)a.Depth)) != 0) Assert.Fail("Duplicate deposit at same depth");
+                layers[i] |= (byte)(1 << (int)a.Depth);
+                if (map.Hydrology.IsLava(i) || map.Ecology.Biomes[i] == LandBiome.Lake ||
+                    (map.Ecology.Biomes[i] == LandBiome.Ocean) != ocean ||
+                    (ocean && (map.Seafloor.Forms[i] == TileWorld.Core.SeafloorForm.Shelf) != oil) ||
+                    (ocean && !oil && (map.Crust[i] >= 128 || map.Seafloor.Forms[i] == TileWorld.Core.SeafloorForm.None)))
+                    Assert.Fail("Invalid deposit footprint");
+            }
+        }
+        Assert.That(shelfOil, Is.Positive);
+        Assert.That(oceanMines, Is.Positive.And.LessThan(deposits.Count / 3));
+    }
+
+    [Test]
+    public void Resources_ConcentrationClustersSameKindsWithoutChangingTargetsOrTerrain()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        Assert.AreEqual(40, p.ResourceConcentration);
+        TileWorld.Core.WorldRaster Generate(int concentration)
+        {
+            p.ResourceConcentration = concentration;
+            return new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 301, 201, resources: true);
+        }
+        int Neighbours(TileWorld.Core.WorldRaster map)
+        {
+            int pairs = 0;
+            var land = map.Resources.Deposits.Where(d => map.Seafloor.Forms[d.Index] == TileWorld.Core.SeafloorForm.None).ToArray();
+            foreach (var a in land)
+            foreach (var b in land)
+            {
+                if (a.Kind != b.Kind || a.Index >= b.Index) continue;
+                int x = a.Index / map.Height - b.Index / map.Height;
+                int y = a.Index % map.Height - b.Index % map.Height;
+                if (x * x + y * y < 25 * 25) pairs++; // 300 km
+            }
+            return pairs;
+        }
+        var scattered = Generate(0);
+        var clustered = Generate(100);
+        CollectionAssert.AreEqual(scattered.Hydrology.BedM, clustered.Hydrology.BedM);
+        CollectionAssert.AreEqual(scattered.Resources.Deposits.Select(d => d.Kind),
+            clustered.Resources.Deposits.Select(d => d.Kind));
+        Assert.Greater(Neighbours(clustered), Neighbours(scattered));
+    }
+
+    [Test]
+    public void Resources_RespectKindMaskRarityAndDensity()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        List<TileWorld.Core.ResourceDeposit> Generate() => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 181, 121, resources: true).Resources.Deposits;
+        p.ResourceMask = (1 << (int)TileWorld.Core.ResourceKind.Iron) | (1 << (int)TileWorld.Core.ResourceKind.Gold);
+        p.RareResourceRate = 0;
+        var iron = Generate();
+        Assert.That(iron.Count, Is.Positive);
+        Assert.That(iron.All(d => d.Kind == TileWorld.Core.ResourceKind.Iron));
+        p.RareResourceRate = 200;
+        p.ResourceDensity = 200;
+        var boosted = Generate();
+        Assert.That(boosted.Count(d => d.Kind == TileWorld.Core.ResourceKind.Iron), Is.GreaterThan(iron.Count));
+        Assert.That(boosted.Any(d => d.Kind == TileWorld.Core.ResourceKind.Gold));
+        Assert.That(boosted.All(d => d.Kind == TileWorld.Core.ResourceKind.Iron || d.Kind == TileWorld.Core.ResourceKind.Gold));
+        p.ResourceDensity = 0;
+        Assert.That(Generate(), Is.Empty);
+        p.ResourceDensity = 100;
+        p.ResourceMask = 0;
+        Assert.That(Generate(), Is.Empty);
+    }
+
+    [Test]
+    public void Resources_ValidateSettings()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.ResourceConcentration = 101;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.ResourceConcentration = 0;
+        p.ResourceDensity = -1;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.ResourceDensity = 100;
+        p.ResourceScale = 151;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.ResourceScale = 100;
+        p.RareResourceRate = 201;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.RareResourceRate = 100;
+        p.ResourceMask = 1024;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+    }
+
+    [Test]
+    public void Magic_DeterministicOverlayPreservesTerrainAndDeposits()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        var field = new TileWorld.Core.WorldField(p);
+        TileWorld.Core.WorldRaster Generate(bool enabled) =>
+            new TileWorld.Core.WorldRaster(field, 193, 129, resources: true, magic: enabled);
+        var plain = Generate(false);
+        var map = Generate(true);
+        Assert.IsNull(plain.Magic);
+        CollectionAssert.AreEqual(plain.Hydrology.BedM, map.Hydrology.BedM);
+        CollectionAssert.AreEqual(plain.Resources.Deposits.SelectMany(d => d.Cells),
+            map.Resources.Deposits.SelectMany(d => d.Cells));
+        var magic = map.Magic;
+        var again = new TileWorld.Core.WorldRaster(field, 193, 129, magic: true).Magic;
+        CollectionAssert.AreEqual(magic.Concentration, again.Concentration);
+        CollectionAssert.AreEqual(magic.Lines.SelectMany(l => l.Points), again.Lines.SelectMany(l => l.Points));
+        CollectionAssert.AreEqual(magic.Sources.Select(s => s.Index), again.Sources.Select(s => s.Index));
+        Assert.That(magic.Concentration.Max(), Is.InRange(80, 100));
+        Assert.That(magic.Concentration.Min(), Is.LessThan(20));
+        Assert.IsTrue(magic.Lines.Any(l => l.Geological) && magic.Lines.Any(l => !l.Geological));
+        Assert.IsTrue(magic.Sources.Any(s => s.Geological) && magic.Sources.Any(s => !s.Geological));
+        Assert.AreEqual(magic.Sources.Count, magic.Sources.Select(s => s.Index).Distinct().Count());
+    }
+
+    [Test]
+    public void Magic_SpreadAndStrengthDoNotRelocateSites()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldMagic Generate() =>
+            new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 145, 97, magic: true).Magic;
+        p.MagicSpread = 0;
+        var narrow = Generate();
+        p.MagicSpread = 200;
+        var wide = Generate();
+        CollectionAssert.AreEqual(narrow.Sources.Select(s => s.Index), wide.Sources.Select(s => s.Index));
+        CollectionAssert.AreEqual(narrow.Lines.SelectMany(l => l.Points), wide.Lines.SelectMany(l => l.Points));
+        Assert.IsTrue(wide.Concentration.Where((v, i) => v > narrow.Concentration[i]).Any());
+        Assert.IsFalse(wide.Concentration.Where((v, i) => v < narrow.Concentration[i]).Any());
+        p.MagicStrength = 0;
+        var none = Generate();
+        Assert.IsEmpty(none.Lines);
+        Assert.IsEmpty(none.Sources);
+        Assert.IsTrue(none.Concentration.All(v => v == 0));
+    }
+
+    [Test]
+    public void Magic_IndependentPathsSurviveStationaryPlatesAndDensitiesCanBeDisabled()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldMagic Generate() =>
+            new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 145, 97, magic: true).Magic;
+        var both = Generate();
+        p.PlateActivity = 0;
+        var free = Generate();
+        CollectionAssert.AreEqual(both.Lines.Where(l => !l.Geological).SelectMany(l => l.Points),
+            free.Lines.SelectMany(l => l.Points));
+        Assert.IsTrue(free.Sources.Count > 0 && free.Sources.All(s => !s.Geological));
+        p.LeyLineDensity = 0;
+        var springs = Generate();
+        Assert.IsEmpty(springs.Lines);
+        CollectionAssert.AreEqual(free.Sources.Select(s => s.Index), springs.Sources.Select(s => s.Index));
+        p.MagicSourceDensity = 0;
+        var ambient = Generate();
+        Assert.IsEmpty(ambient.Sources);
+        Assert.IsTrue(ambient.Concentration.Max() > ambient.Concentration.Min());
+        Assert.IsTrue(springs.Sources.All(s => springs.Concentration[s.Index] > ambient.Concentration[s.Index]));
+        p.LeyLineDensity = 200;
+        Assert.Greater(Generate().Lines.Count, free.Lines.Count);
+    }
+
+    [Test]
+    public void Magic_ValidateSettings()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.MagicStrength = -1;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.MagicStrength = 200;
+        p.LeyLineDensity = 201;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.LeyLineDensity = 0;
+        p.MagicSourceDensity = -1;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+        p.MagicSourceDensity = 200;
+        p.MagicSpread = 201;
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldField(p));
+    }
+
+    [Test]
+    public void Landmasses_CrossIsthmusAndLakeButNotDiagonalsOrSea()
+    {
+        const int width = 10, height = 6;
+        var biomes = new LandBiome[width * height];
+        var bed = new float[biomes.Length];
+        int Put(int x, int y, float z, LandBiome type = LandBiome.Grassland)
+        {
+            int index = MathUtility.MapIndex(x, y, height);
+            biomes[index] = type;
+            bed[index] = z;
+            return index;
+        }
+        int shore = Put(1, 2, 1);
+        int firstPeak = Put(1, 3, 80);
+        int neck = Put(2, 2, -10);
+        int lake = Put(3, 2, 300, LandBiome.Lake);
+        int otherPeak = Put(4, 2, 80);
+        int diagonal = Put(5, 3, 90);
+        int island = Put(7, 3, -2);
+        int loneLake = Put(8, 1, 20, LandBiome.Lake);
+        var ids = new TileWorld.Core.WorldLandmasses(width, height, 900, 500, biomes, bed).PeakIndex;
+        foreach (int i in new[] { shore, firstPeak, neck, lake, otherPeak })
+            Assert.That(ids[i], Is.EqualTo(firstPeak));
+        Assert.That(ids[diagonal], Is.EqualTo(diagonal));
+        Assert.That(ids[island], Is.EqualTo(island));
+        Assert.That(ids[loneLake], Is.EqualTo(-1));
+        Assert.That(ids.Count(i => i >= 0), Is.EqualTo(7));
+        biomes[neck] = LandBiome.Ocean;
+        var split = new TileWorld.Core.WorldLandmasses(width, height, 900, 500, biomes, bed).PeakIndex;
+        Assert.That(split[shore], Is.EqualTo(firstPeak));
+        Assert.That(split[lake], Is.EqualTo(otherPeak));
+        Assert.That(split[neck], Is.EqualTo(-1));
+    }
+
+    [Test]
+    public void LandRegions_ClosePairsAndTriplesStayScatteredAndExcludeContinents()
+    {
+        const int width = 101, height = 41;
+        var biomes = new LandBiome[width * height];
+        int Land(int x, int y)
+        {
+            int i = MathUtility.MapIndex(x, y, height);
+            biomes[i] = LandBiome.Grassland;
+            return i;
+        }
+        // 200 cells make exactly 5% of this map. A satellite off its coast stays independent.
+        for (int x = 1; x <= 20; x++)
+        for (int y = 1; y <= 10; y++) Land(x, y);
+        int mainland = Land(1, 1), satellite = Land(22, 4);
+        // Their peaks are 240 km apart, but the two facing shores are only 40 km apart.
+        for (int x = 35; x <= 54; x++) Land(x, 20);
+        for (int x = 59; x <= 78; x++) Land(x, 20);
+        int west = Land(35, 20), east = Land(59, 20);
+        int tiny = Land(80, 37), middle = Land(82, 37), remote = Land(84, 37);
+        var result = new TileWorld.Core.WorldLandmasses(width, height, 1000, 400, biomes, new float[biomes.Length]).Regions;
+        CollectionAssert.AreEqual(new[] { mainland }, result.Continents);
+        Assert.That(result.IslandGroups, Is.Empty);
+        CollectionAssert.AreEquivalent(new[] { west, east, satellite, tiny, middle, remote }, result.IndependentIslands);
+    }
+
+    [Test]
+    public void LandRegions_SparseStringOfIsletsCannotFormGroups()
+    {
+        const int width = 121, height = 21;
+        var biomes = new LandBiome[width * height];
+        for (int x = 1; x < width - 1; x += 3)
+            biomes[MathUtility.MapIndex(x, 10, height)] = LandBiome.Grassland;
+        var regions = new TileWorld.Core.WorldLandmasses(width, height, 1200, 400, biomes, new float[biomes.Length]).Regions;
+        Assert.That(regions.Continents, Is.Empty);
+        Assert.That(regions.IslandGroups, Is.Empty);
+        Assert.That(regions.IndependentIslands.Count, Is.EqualTo(40));
+    }
+
+    [TestCase(1)]
+    [TestCase(3)]
+    public void LandRegions_DensePatchesStayTogetherAndSeparateAcrossOpenWater(int scale)
+    {
+        const int width = 201, height = 101;
+        var biomes = new LandBiome[width * height];
+        int[] Patch(int start)
+        {
+            var ids = new List<int>();
+            for (int x = start; x <= start + 12; x += 6)
+            for (int y = 10; y <= 15; y += 5)
+            {
+                int i = MathUtility.MapIndex(x, y, height);
+                biomes[i] = LandBiome.Grassland;
+                ids.Add(i);
+            }
+            return ids.ToArray();
+        }
+        var west = Patch(3);
+        var east = Patch(50);
+        int lone = MathUtility.MapIndex(33, 10, height);
+        biomes[lone] = LandBiome.Grassland;
+        var regions = new TileWorld.Core.WorldLandmasses(width, height, 2000 * scale, 1000 * scale,
+            biomes, new float[biomes.Length]).Regions;
+        Assert.That(regions.IslandGroups.Count, Is.EqualTo(2));
+        CollectionAssert.AreEquivalent(west, regions.IslandGroups.Single(g => g.Contains(west[0])));
+        CollectionAssert.AreEquivalent(east, regions.IslandGroups.Single(g => g.Contains(east[0])));
+        CollectionAssert.AreEqual(new[] { lone }, regions.IndependentIslands);
+    }
+
+    [Test]
+    public void LandRegions_CoastalSpecksCanJoinButCannotCreateAGroup()
+    {
+        const int size = 401;
+        var biomes = new LandBiome[size * size];
+        int Land(int x, int y)
+        {
+            int i = MathUtility.MapIndex(x, y, size);
+            biomes[i] = LandBiome.Grassland;
+            return i;
+        }
+        var cluster = new List<int>();
+        for (int x = 10; x <= 50; x += 10)
+        {
+            cluster.Add(Land(x, 20));
+            Land(x, 21);
+            cluster.Add(Land(x, 25));
+        }
+        var fragments = new List<int>();
+        for (int x = 120; x <= 140; x += 2) fragments.Add(Land(x, 20));
+        var regions = new TileWorld.Core.WorldLandmasses(size, size, 1200, 1200, biomes, new float[biomes.Length]).Regions;
+        CollectionAssert.AreEquivalent(cluster, regions.IslandGroups.Single());
+        CollectionAssert.AreEquivalent(fragments, regions.IndependentIslands);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Landmasses_ReproduceFinalCoastAndExcludeLakesFromLandTotals(bool islands)
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        if (islands)
+        {
+            p.TargetLandPercent = 16;
+            p.CoreCount = 16;
+            p.Clustering = 0;
+            p.ContinentKm = 350;
+            p.CoastDetail = p.IslandDensity = 100;
+            p.PeninsulaReach = 85;
+        }
+        TileWorld.Core.WorldRaster Generate() => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 241, 161, sediment: true, seafloor: true, aquatic: true, landmasses: true);
+        var map = Generate();
+        var ids = map.Landmasses.PeakIndex;
+        var repeat = Generate().Landmasses;
+        CollectionAssert.AreEqual(ids, repeat.PeakIndex);
+        var regions = map.Landmasses.Regions;
+        CollectionAssert.AreEqual(regions.Continents, repeat.Regions.Continents);
+        CollectionAssert.AreEqual(regions.IslandGroups, repeat.Regions.IslandGroups);
+        CollectionAssert.AreEqual(regions.IndependentIslands, repeat.Regions.IndependentIslands);
+        var water = map.Hydrology;
+        var counts = new Dictionary<int, int>();
+        int dry = 0;
+        for (int i = 0; i < ids.Length; i++)
+        {
+            int peak = ids[i];
+            if (water.CatchmentKm2[i] == 0)
+            {
+                if (peak != -1) Assert.Fail("Ocean assigned to land at " + i);
+                continue;
+            }
+            if (water.LakeDepthM[i] > 0) continue;
+            dry++;
+            if (peak < 0 || ids[peak] != peak || water.LakeDepthM[peak] > 0 || water.BedM[peak] < water.BedM[i])
+                Assert.Fail("Invalid peak for land sample " + i);
+            counts.TryGetValue(peak, out int count);
+            counts[peak] = count + 1;
+        }
+        Assert.That(counts.Count, Is.GreaterThan(1));
+        Assert.That(regions.IslandGroups.All(g => g.Length >= 5));
+        CollectionAssert.AreEquivalent(counts.Keys, regions.Continents.Concat(regions.IndependentIslands)
+            .Concat(regions.IslandGroups.SelectMany(g => g)));
+        Assert.That(counts.Values.Sum(), Is.EqualTo(map.Ecology.Biomes.Count(b => b != LandBiome.Ocean && b != LandBiome.Lake)));
+        Assert.That(dry, Is.GreaterThan(0));
+    }
+
+    [Test]
     public void Ecology_MasksWaterAndKeepsSoilIndependentOfChannelDrawing()
     {
         var p = TileWorld.Core.WorldSettings.Default;
@@ -1707,12 +2179,701 @@ public class WorldGenerationRegressionTests
         var dry = Generate();
         Assert.That(dry.Ecology.SoilMoisture.All(v => v == 0));
         Assert.That(dry.Ecology.Biomes.All(v => v == TileWorld.Core.Biome.Desert ||
-            v == TileWorld.Core.Biome.BareRock || v == TileWorld.Core.Biome.Ocean));
+            v == TileWorld.Core.Biome.BareRock || v == TileWorld.Core.Biome.VolcanicBarrens ||
+            v == TileWorld.Core.Biome.Ocean));
         p.SoilRetention = 201;
         Assert.Throws<ArgumentOutOfRangeException>(() => Generate());
         p.SoilRetention = 100;
         p.RiparianSupply = -1;
         Assert.Throws<ArgumentOutOfRangeException>(() => Generate());
+    }
+
+    [Test]
+    public void Aquatic_UsesFinalBedVisibleChannelsAndWholeClosedLakes()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        var field = new TileWorld.Core.WorldField(p);
+        TileWorld.Core.WorldRaster Generate(bool enabled) =>
+            new TileWorld.Core.WorldRaster(field, 361, 241, ecology: true, watersheds: true,
+                sediment: true, seafloor: true, aquatic: enabled);
+        var old = Generate(false);
+        var map = Generate(true);
+        var water = map.Hydrology;
+        var habitats = map.Aquatic.Habitats;
+        Assert.IsNull(old.Aquatic);
+        CollectionAssert.AreEqual(old.Ecology.Biomes, map.Ecology.Biomes);
+        CollectionAssert.AreEqual(old.Hydrology.BedM, water.BedM);
+        CollectionAssert.AreEqual(old.Hydrology.LakeDepthM, water.LakeDepthM);
+        CollectionAssert.AreEqual(old.Rivers, map.Rivers);
+        var salt = new Dictionary<int, bool>();
+        for (int i = 0; i < habitats.Length; i++)
+        {
+            Habitat id = habitats[i];
+            if (water.CatchmentKm2[i] == 0)
+            {
+                if (id < Habitat.CoralReef || (id >= Habitat.DeepPlain) != (water.BedM[i] < -200))
+                    Assert.Fail("Ocean depth mismatch");
+                if (id >= Habitat.DeepPlain && id <= Habitat.Trench)
+                {
+                    var form = map.Seafloor.Forms[i];
+                    if ((id == Habitat.Trench) != (form == TileWorld.Core.SeafloorForm.Trench) ||
+                        (id == Habitat.SubmarineCanyon) != (form == TileWorld.Core.SeafloorForm.Canyon) ||
+                        (id == Habitat.Seamount) != (form == TileWorld.Core.SeafloorForm.Seamount))
+                        Assert.Fail("Deep habitat does not match seafloor");
+                }
+                if (id == Habitat.Seagrass && (water.BedM[i] < -25 || water.BedM[i] > -1 ||
+                    map.TemperatureC[i] < 12 || map.TemperatureC[i] > 32)) Assert.Fail("Unsuitable seagrass");
+                if (id == Habitat.KelpForest && (water.BedM[i] < -35 || water.BedM[i] > -1 ||
+                    map.TemperatureC[i] < 2 || map.TemperatureC[i] >= 20)) Assert.Fail("Unsuitable kelp forest");
+                if (id == Habitat.CoralReef && (water.BedM[i] < -30 || water.BedM[i] > -1 ||
+                    map.TemperatureC[i] < 20 || map.TemperatureC[i] > 32)) Assert.Fail("Unsuitable reef");
+            }
+            else if (water.LakeDepthM[i] > 0)
+            {
+                if (id < Habitat.Lakeshore || id > Habitat.SaltLake) Assert.Fail("Not a lake");
+                if (id == Habitat.SaltLake && water.FlowM3S[i] != 0) Assert.Fail("Salt lake with outflow");
+                if (water.FlowM3S[i] != 0) continue;
+                int sink = water.Watersheds.Outlet[i];
+                bool isSalt = id == Habitat.SaltLake;
+                if (salt.TryGetValue(sink, out bool prior) && prior != isSalt) Assert.Fail("Split salt lake");
+                salt[sink] = isSalt;
+            }
+            else if (water.Watersheds.StreamOrder[i] > 0)
+            {
+                if (id < Habitat.Rapids || id > Habitat.Estuary) Assert.Fail("Missing channel");
+                bool mouth = (water.Sediment.Landforms[i] & TileWorld.Core.RiverLandform.SeaMouth) != 0;
+                if (mouth != (id == Habitat.Estuary)) Assert.Fail("Mouth mismatch");
+                if (mouth && habitats[water.Receiver[i]] == Habitat.CoralReef) Assert.Fail("Reef in river plume");
+            }
+            else if (id != Habitat.None) Assert.Fail("Habitat on dry land");
+        }
+        foreach (Habitat id in Enum.GetValues(typeof(Habitat))) Assert.IsTrue(habitats.Contains(id), id.ToString());
+    }
+
+    [Test]
+    public void Volcanoes_ChangeTerrainBeforeDrainageAndKeepPlateDisplacementSeparate()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldRaster Generate() => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 241, 161, ecology: true, aquatic: true);
+        var active = Generate();
+        var repeat = Generate();
+        CollectionAssert.AreEqual(active.ElevationM, repeat.ElevationM);
+        CollectionAssert.AreEqual(active.Volcanism.Vents, repeat.Volcanism.Vents);
+        CollectionAssert.AreEqual(active.Aquatic.Habitats, repeat.Aquatic.Habitats);
+        Assert.Contains(LandBiome.VolcanicBarrens, active.Ecology.Biomes);
+        Assert.IsTrue(active.Volcanism.Sites.Any(s => s.Island && !s.Submarine));
+        Assert.IsTrue(active.Volcanism.Sites.Any(s => s.Submarine && s.SummitM < 0));
+        Assert.Greater(active.Volcanism.Vents.Count, 0);
+        foreach (int i in active.Volcanism.Vents)
+        {
+            Assert.AreEqual(Habitat.HydrothermalVent, active.Aquatic.Habitats[i]);
+            Assert.Less(active.Hydrology.BedM[i], -200);
+            Assert.AreEqual(0, active.Hydrology.CatchmentKm2[i]);
+        }
+        p.VolcanoDensity = 0;
+        var off = Generate();
+        Assert.IsEmpty(off.Volcanism.Sites);
+        Assert.IsEmpty(off.Hydrology.LavaPools);
+        Assert.IsEmpty(off.Volcanism.Vents);
+        Assert.IsFalse(off.Ecology.Biomes.Contains(LandBiome.VolcanicBarrens));
+        CollectionAssert.AreEqual(active.TectonicM, off.TectonicM);
+        CollectionAssert.AreEqual(active.PlateIds, off.PlateIds);
+        Assert.IsTrue(active.ElevationM.Zip(off.ElevationM, (a,b) => a - b).Any(d => d > 1000));
+        Assert.IsFalse(active.Climate.RainfallMm.SequenceEqual(off.Climate.RainfallMm));
+        Assert.IsFalse(active.Hydrology.Receiver.SequenceEqual(off.Hydrology.Receiver));
+        p.VolcanoDensity = 100;
+        p.VolcanoScale = 0;
+        CollectionAssert.AreEqual(off.ElevationM, Generate().ElevationM);
+    }
+
+    [Test]
+    public void Lava_UsesEnclosedActiveCratersAndNeverFeedsFreshWater()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        const int height = 481;
+        var map = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 721, height,
+            ecology: true, sediment: true, seafloor: true, aquatic: true);
+        var water = map.Hydrology;
+        Assert.IsTrue(water.LavaPools.Any(pool => pool.IsSea));
+        Assert.IsTrue(water.LavaPools.Any(pool => !pool.IsSea));
+        var covered = new HashSet<int>();
+        foreach (var pool in water.LavaPools)
+        {
+            var site = map.Volcanism.Sites.Single(s => s.Index == pool.Index);
+            Assert.AreEqual(TileWorld.Core.VolcanoState.Active, site.State);
+            Assert.IsFalse(site.Submarine);
+            Assert.Contains(pool.Index, pool.Cells);
+            Assert.AreEqual(pool.Cells.Length * 25.0, pool.AreaKm2);
+            if (pool.IsSea)
+            {
+                Assert.AreEqual(TileWorld.Core.VolcanoShape.Caldera, site.Shape);
+                Assert.GreaterOrEqual(pool.AreaKm2, 120);
+            }
+            foreach (int i in pool.Cells)
+            {
+                Assert.IsTrue(covered.Add(i) && water.IsLava(i));
+                Assert.Greater(water.BedM[i], 0);
+                Assert.Less(water.BedM[i], pool.LevelM);
+                Assert.AreEqual(0, water.LakeDepthM[i]);
+                Assert.AreEqual(0, water.FlowM3S[i]);
+                Assert.AreEqual(0, water.RunoffMm[i]);
+                Assert.AreEqual(0, map.Rivers[i]);
+                Assert.AreEqual(0, map.Ecology.WaterBonus[i]);
+                Assert.AreEqual(0, map.Ecology.SoilMoisture[i]);
+                Assert.AreEqual(LandBiome.VolcanicBarrens, map.Ecology.Biomes[i]);
+                Assert.AreEqual(Habitat.None, map.Aquatic.Habitats[i]);
+                Assert.AreEqual(Coast.None, map.Aquatic.Coasts[i]);
+                for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y++)
+                {
+                    int j = i + x * height + y;
+                    if (!water.IsLava(j)) Assert.GreaterOrEqual(water.BedM[j], pool.LevelM);
+                }
+            }
+        }
+        Assert.AreEqual(water.LakeDepthM.Count(d => d > 0) * 25.0, water.LakeAreaKm2);
+    }
+
+    [Test]
+    public void Lava_IsIndependentOfRainfallAndLakeDisplayThreshold()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.SedimentSupply = 0;
+        TileWorld.Core.WorldHydrology Generate() => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 721, 481, waterBalance: true).Hydrology;
+        p.MinLakeKm2 = 0;
+        var wet = Generate();
+        p.MinLakeKm2 = 100000;
+        p.MoistureSupply = 0;
+        var dry = Generate();
+        Assert.IsNotEmpty(dry.LavaPools);
+        Assert.AreEqual(0, dry.LakeCount);
+        CollectionAssert.AreEqual(wet.LavaPools.SelectMany(a => a.Cells), dry.LavaPools.SelectMany(a => a.Cells));
+    }
+
+    [Test]
+    public void Volcanoes_FlanksVaryByDirectionAndLavaCoverExtendsBeyondSummits()
+    {
+        const int height = 481;
+        var p = TileWorld.Core.WorldSettings.Default;
+        var field = new TileWorld.Core.WorldField(p);
+        var map = new TileWorld.Core.WorldRaster(field, 721, height, ecology: true);
+        p.VolcanoDensity = 0;
+        var baseField = new TileWorld.Core.WorldField(p);
+        int varied = 0, trails = 0;
+        foreach (var site in map.Volcanism.Sites)
+        {
+            int x = site.Index / height, y = site.Index % height;
+            double min = double.MaxValue, max = double.MinValue;
+            bool flank = false;
+            for (int k = 0; k < 32; k++)
+            {
+                double angle = k * Math.PI / 16;
+                double px = x * 5 + Math.Cos(angle) * site.RadiusKm * 0.55;
+                double py = y * 5 + Math.Sin(angle) * site.RadiusKm * 0.55;
+                double uplift = field.Sample(px, py).ElevationM - baseField.Sample(px, py).ElevationM;
+                min = Math.Min(min, uplift);
+                max = Math.Max(max, uplift);
+                int i = TileWorld.Core.MathUtility.MapIndex((int)Math.Round(px / 5), (int)Math.Round(py / 5), height);
+                if (map.Ecology.Biomes[i] == LandBiome.VolcanicBarrens && !map.Hydrology.IsLava(i))
+                    flank = true;
+            }
+            if (max - min > 500) varied++;
+            if (site.State == TileWorld.Core.VolcanoState.Active && flank) trails++;
+        }
+        Assert.Greater(varied, map.Volcanism.Sites.Count / 2);
+        Assert.Greater(trails, 0);
+    }
+
+    [Test]
+    public void Volcanoes_ScaleAndDensityRespectBoundsAndKeepCenters()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldRaster Generate() => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 361, 241, climate: true);
+        var baseline = Generate();
+        p.VolcanoScale = 200;
+        var large = Generate();
+        CollectionAssert.AreEqual(baseline.Volcanism.Sites.Select(s => s.Index), large.Volcanism.Sites.Select(s => s.Index));
+        Assert.IsTrue(large.Volcanism.Sites.Zip(baseline.Volcanism.Sites, (a,b) => a.RadiusKm > b.RadiusKm).All(v => v));
+        p.VolcanoDensity = 200;
+        Assert.Greater(Generate().Volcanism.Sites.Count, large.Volcanism.Sites.Count);
+        p.VolcanoDensity = -1;
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate());
+        p.VolcanoDensity = 100;
+        p.VolcanoScale = 201;
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate());
+    }
+
+    [Test]
+    public void Aquatic_CoastalBeltsExtendFromShoreAndLeaveLakesAndOpenSeaIntact()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        const int width = 721, height = 401;
+        var map = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), width, height,
+            ecology: true, sediment: true, seafloor: true, aquatic: true);
+        var water = map.Hydrology;
+        var coasts = map.Aquatic.Coasts;
+        double dx = (double)p.WidthKm / (width - 1), dy = (double)p.HeightKm / (height - 1);
+        int mouths = 0;
+        var inland = new int[Enum.GetValues(typeof(Coast)).Length];
+        var connected = new bool[coasts.Length];
+        var seeds = new Queue<int>();
+        for (int i = 0; i < coasts.Length; i++)
+        {
+            if (water.CatchmentKm2[i] == 0 || water.LakeDepthM[i] > 0)
+            {
+                if (coasts[i] != Coast.None) Assert.Fail("Coastal label on open water or lake");
+                continue;
+            }
+            bool x = water.CatchmentKm2[i-height] == 0 || water.CatchmentKm2[i+height] == 0;
+            bool y = water.CatchmentKm2[i-1] == 0 || water.CatchmentKm2[i+1] == 0;
+            bool mouth = map.Aquatic.Habitats[i] == Habitat.Estuary;
+            if (mouth)
+            {
+                mouths++;
+                Assert.AreEqual(Coast.Estuary, coasts[i]);
+            }
+            if ((x || y) && coasts[i] == Coast.None) Assert.Fail("Missing coastline edge");
+            if (coasts[i] == Coast.None) continue;
+            if (coasts[i] == Coast.Mangrove)
+            {
+                Assert.GreaterOrEqual(map.TemperatureC[i], 19);
+                Assert.GreaterOrEqual(map.Ecology.SoilMoisture[i], 55);
+                Assert.LessOrEqual(water.BedM[i], 18);
+                var biome = map.Ecology.Biomes[i];
+                Assert.IsTrue(biome == LandBiome.TropicalForest || biome == LandBiome.Rainforest ||
+                    biome == LandBiome.RiparianForest || biome == LandBiome.SwampForest);
+            }
+            if (!x && !y) inland[(int)coasts[i]]++;
+            if (mouth || ((x || y) && coasts[i] != Coast.Estuary))
+            {
+                seeds.Enqueue(i);
+                connected[i] = true;
+            }
+            if ((!x && !y) || coasts[i] == Coast.Estuary) continue;
+            double distance = x && y ? Math.Min(dx, dy) : x ? dx : dy;
+            if ((water.BedM[i] / distance >= 18) != (coasts[i] == Coast.Rocky))
+                Assert.Fail("Coastal slope must use physical spacing");
+            if (coasts[i] == Coast.GravelBeach &&
+                (water.BedM[i] / distance < 9 || water.Sediment.ThicknessM[i] >= 0.5f))
+                Assert.Fail("Gravel requires a moderately steep, sediment-poor shore");
+            if (coasts[i] == Coast.Mudflat && water.BedM[i] / distance > 3)
+                Assert.Fail("Mudflat requires a flat shore");
+        }
+        var offsets = new[] { -height, height, -1, 1 };
+        while (seeds.Count > 0)
+        {
+            int i = seeds.Dequeue();
+            foreach (int offset in offsets)
+            {
+                int j = i + offset;
+                if (connected[j] || coasts[j] != coasts[i]) continue;
+                connected[j] = true;
+                seeds.Enqueue(j);
+            }
+        }
+        for (int i = 0; i < coasts.Length; i++)
+            if (coasts[i] != Coast.None && !connected[i]) Assert.Fail("Disconnected coastal habitat");
+        foreach (var kind in new[] { Coast.Rocky, Coast.Beach, Coast.Estuary, Coast.GravelBeach, Coast.Mudflat, Coast.Mangrove })
+            Assert.Greater(inland[(int)kind], 0, kind.ToString());
+        Assert.Greater(coasts.Count(c => c == Coast.Estuary), mouths);
+        Assert.Greater(mouths, 0);
+    }
+
+    [Test]
+    public void Aquatic_WorksWithoutSeafloorAndRespectsTemperatureAndEvaporation()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.EquatorC = -5;
+        p.EvaporationStrength = 0;
+        TileWorld.Core.WorldRaster Generate() =>
+            new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 177, 93, aquatic: true);
+        var a = Generate();
+        Assert.IsNull(a.Seafloor);
+        Assert.IsNotNull(a.Hydrology.Watersheds);
+        Assert.IsFalse(a.Aquatic.Habitats.Contains(Habitat.CoralReef));
+        Assert.IsFalse(a.Aquatic.Habitats.Contains(Habitat.SaltLake));
+        p.RiverWidth = 250;
+        CollectionAssert.AreEqual(a.Aquatic.Habitats, Generate().Aquatic.Habitats);
+        p.MoistureSupply = 0;
+        Assert.IsTrue(Generate().Aquatic.Habitats.All(id => id == Habitat.None || id >= Habitat.CoralReef));
+    }
+
+    [Test]
+    public void Seafloor_ChangesOnlyDeepOceanAndPreservesClimateAndTectonics()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        var field = new TileWorld.Core.WorldField(p);
+        const int width = 361, height = 241;
+        TileWorld.Core.WorldRaster Generate(bool enabled) =>
+            new TileWorld.Core.WorldRaster(field, width, height, ecology: true, sediment: true, seafloor: enabled);
+        var old = Generate(false);
+        var map = Generate(true);
+        Assert.IsNull(old.Seafloor);
+        var forms = map.Seafloor.Forms;
+        CollectionAssert.AreEqual(old.ElevationM, map.ElevationM);
+        CollectionAssert.AreEqual(old.TemperatureC, map.TemperatureC);
+        CollectionAssert.AreEqual(old.TectonicM, map.TectonicM);
+        CollectionAssert.AreEqual(old.Ecology.Biomes, map.Ecology.Biomes);
+        CollectionAssert.AreEqual(old.Hydrology.LakeDepthM, map.Hydrology.LakeDepthM);
+        CollectionAssert.AreEqual(old.Hydrology.Receiver, map.Hydrology.Receiver);
+        CollectionAssert.AreEqual(old.Hydrology.FlowM3S, map.Hydrology.FlowM3S);
+        int changed = 0;
+        for (int x = 0; x < width; x++)
+        for (int y = 0; y < height; y++)
+        {
+            int i = TileWorld.Core.MathUtility.MapIndex(x, y, height);
+            bool sea = map.Hydrology.CatchmentKm2[i] == 0;
+            float bed = map.Hydrology.BedM[i], before = old.Hydrology.BedM[i];
+            if (sea != (forms[i] != TileWorld.Core.SeafloorForm.None) || (sea && !(bed <= 0)))
+                Assert.Fail("Ocean mask mismatch at " + i);
+            bool edge = Math.Min(Math.Min(x, width - 1 - x), Math.Min(y, height - 1 - y)) * 10 <= p.OceanBandKm;
+            if ((!sea || before >= -40 || edge) && bed != before) Assert.Fail("Protected terrain changed at " + i);
+            if (forms[i] == TileWorld.Core.SeafloorForm.Trench && bed > before) Assert.Fail("Trench filled");
+            if (forms[i] == TileWorld.Core.SeafloorForm.Ridge && bed < before) Assert.Fail("Ridge lowered");
+            if (Math.Abs(bed - before) > 50) changed++;
+        }
+        Assert.Greater(changed, forms.Length / 10);
+        foreach (TileWorld.Core.SeafloorForm form in Enum.GetValues(typeof(TileWorld.Core.SeafloorForm)))
+            Assert.Contains(form, forms);
+        var repeated = Generate(true);
+        CollectionAssert.AreEqual(map.Hydrology.BedM, repeated.Hydrology.BedM);
+        CollectionAssert.AreEqual(forms, repeated.Seafloor.Forms);
+    }
+
+    [Test]
+    public void Seafloor_RespectsPhysicalSpacingAndDoesNotNeedVisibleRivers()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.WidthKm = 600;
+        p.HeightKm = 12000;
+        p.PlateActivity = 0;
+        TileWorld.Core.WorldRaster Sample() =>
+            new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 43, 301, seafloor: true);
+        var a = Sample();
+        p.CatchmentKm2 = 100000;
+        p.HeadwaterKm = 400;
+        var b = Sample();
+        CollectionAssert.AreEqual(a.Seafloor.Forms, b.Seafloor.Forms);
+        CollectionAssert.AreEqual(a.Hydrology.BedM, b.Hydrology.BedM);
+        Assert.IsFalse(a.Seafloor.Forms.Contains(TileWorld.Core.SeafloorForm.Ridge));
+        Assert.IsFalse(a.Seafloor.Forms.Contains(TileWorld.Core.SeafloorForm.Trench));
+        Assert.IsTrue(a.Hydrology.BedM.All(z => !float.IsNaN(z) && !float.IsInfinity(z)));
+    }
+
+    [Test]
+    public void Ecology_RiparianSupplyGreensMoreBanksWithoutChangingLakeLevelsOrRivers()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        const int h = 241;
+        TileWorld.Core.WorldRaster Generate(int strength)
+        {
+            p.RiparianSupply = strength;
+            return new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 361, h,
+                ecology: true, sediment: true);
+        }
+        var normal = Generate(100);
+        var strong = Generate(150);
+        var off = Generate(0);
+        foreach (var map in new[] { normal, strong })
+        {
+            Assert.AreEqual(off.Hydrology.LakeCount, map.Hydrology.LakeCount);
+            Assert.AreEqual(off.Hydrology.LakeAreaKm2, map.Hydrology.LakeAreaKm2);
+            CollectionAssert.AreEqual(off.Hydrology.LakeDepthM, map.Hydrology.LakeDepthM);
+            CollectionAssert.AreEqual(off.Hydrology.FlowM3S, map.Hydrology.FlowM3S);
+            CollectionAssert.AreEqual(off.Hydrology.BedM, map.Hydrology.BedM);
+            CollectionAssert.AreEqual(off.Climate.RainfallMm, map.Climate.RainfallMm);
+        }
+        int moistShore = 0, wider = 0;
+        var lake = normal.Hydrology.LakeDepthM;
+        for (int i = 0; i < lake.Length; i++)
+        {
+            if (off.Ecology.WaterBonus[i] != 0 || off.Ecology.SoilMoisture[i] > normal.Ecology.SoilMoisture[i] ||
+                normal.Ecology.SoilMoisture[i] > strong.Ecology.SoilMoisture[i])
+                Assert.Fail("Non-monotonic water bonus at " + i);
+            if (lake[i] > 0 || normal.Hydrology.CatchmentKm2[i] == 0)
+            {
+                if (strong.Ecology.WaterBonus[i] != 0) Assert.Fail("Water received a soil bonus at " + i);
+                continue;
+            }
+            if (normal.Ecology.WaterBonus[i] == 0 && strong.Ecology.WaterBonus[i] > 0) wider++;
+            if (lake[i - 1] <= 0 && lake[i + 1] <= 0 && lake[i - h] <= 0 && lake[i + h] <= 0) continue;
+            if (normal.Ecology.WaterBonus[i] > 0) moistShore++;
+        }
+        Assert.Greater(moistShore, 0);
+        Assert.Greater(wider, 0);
+    }
+
+    [Test]
+    public void Vegetation_UsesSedimentForFloodMeadows()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        const int height = 241;
+        var map = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 361, height,
+            ecology: true, sediment: true);
+        var water = map.Hydrology;
+        var biomes = map.Ecology.Biomes;
+        for (int id = (int)LandBiome.MoistMeadow; id <= (int)LandBiome.SwampForest; id++)
+            Assert.Contains((LandBiome)id, biomes);
+        for (int i = 0; i < biomes.Length; i++)
+        {
+            if (biomes[i] == LandBiome.FloodMeadow)
+                Assert.IsTrue((water.Sediment.Landforms[i] & TileWorld.Core.RiverLandform.AlluvialPlain) != 0);
+        }
+    }
+
+    [Test]
+    public void Aquatic_MangrovesFollowForestSettingsEvenWithoutLandOutput()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldRaster Generate(bool ecology) => new TileWorld.Core.WorldRaster(
+            new TileWorld.Core.WorldField(p), 361, 241, ecology: ecology, sediment: true, aquatic: true);
+        var coastal = Generate(false);
+        Assert.IsNull(coastal.Ecology);
+        Assert.Contains(Coast.Mangrove, coastal.Aquatic.Coasts);
+        CollectionAssert.AreEqual(coastal.Aquatic.Coasts, Generate(true).Aquatic.Coasts);
+        p.ForestTendency = 0;
+        var open = Generate(false);
+        Assert.IsFalse(open.Aquatic.Coasts.Contains(Coast.Mangrove));
+        CollectionAssert.AreEqual(coastal.Hydrology.BedM, open.Hydrology.BedM);
+    }
+
+    [Test]
+    public void Vegetation_TendencyAndScaleChangeHabitatsWithoutChangingSoilOrWater()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldRaster Generate(int tendency, int scale)
+        {
+            p.ForestTendency = tendency;
+            p.VegetationScaleKm = scale;
+            return new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 241, 161, ecology: true);
+        }
+        var open = Generate(40, 180);
+        var wooded = Generate(150, 180);
+        var small = Generate(100, 20);
+        var large = Generate(100, 600);
+        Assert.Greater(open.Ecology.Biomes.Count(b => b == LandBiome.MoistMeadow),
+            wooded.Ecology.Biomes.Count(b => b == LandBiome.MoistMeadow));
+        Assert.Less(open.Ecology.Biomes.Count(b => b == LandBiome.TemperateForest),
+            wooded.Ecology.Biomes.Count(b => b == LandBiome.TemperateForest));
+        int Edges(LandBiome[] biomes) => biomes.Zip(biomes.Skip(1), (a, b) => a != b).Count(change => change);
+        Assert.Greater(Edges(small.Ecology.Biomes), Edges(large.Ecology.Biomes));
+        CollectionAssert.AreEqual(small.Ecology.Biomes, Generate(100, 20).Ecology.Biomes);
+        foreach (var other in new[] { wooded, small, large })
+        {
+            CollectionAssert.AreEqual(open.Ecology.SoilMoisture, other.Ecology.SoilMoisture);
+            CollectionAssert.AreEqual(open.Hydrology.LakeDepthM, other.Hydrology.LakeDepthM);
+            CollectionAssert.AreEqual(open.Hydrology.FlowM3S, other.Hydrology.FlowM3S);
+        }
+        Assert.IsFalse(Generate(0, 180).Ecology.Biomes.Contains(LandBiome.TemperateForest));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate(0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate(201, 180));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate(-1, 180));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate(100, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate(100, 601));
+    }
+
+    [Test]
+    public void Sediment_BalancesSupplyAndRebuildsRiverMouthsOnFinalTerrain()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        const int width = 361, height = 241;
+        var field = new TileWorld.Core.WorldField(p);
+        var map = new TileWorld.Core.WorldRaster(field, width, height, ecology: true, watersheds: true, sediment: true);
+        var water = map.Hydrology;
+        var sediment = water.Sediment;
+        var before = new TileWorld.Core.WorldRaster(field, width, height, waterBalance: true);
+        Assert.IsNull(before.Hydrology.Sediment);
+        CollectionAssert.AreEqual(before.ElevationM, map.ElevationM);
+        double volume = 0;
+        int plains = 0, deltas = 0, mouths = 0, inlets = 0;
+        for (int i = 0; i < map.ElevationM.Length; i++)
+        {
+            float depth = sediment.ThicknessM[i];
+            var kind = sediment.Landforms[i];
+            int next = water.Receiver[i];
+            if (depth > 0)
+            {
+                volume += depth * 0.1; // 10 × 10 km samples
+                Assert.AreEqual(before.Hydrology.BedM[i] + depth, water.BedM[i]);
+                int x = i / height, y = i % height;
+                Assert.Greater(Math.Min(x, width - 1 - x) * 10, p.OceanBandKm);
+                Assert.Greater(Math.Min(y, height - 1 - y) * 10, p.OceanBandKm);
+            }
+            if ((kind & TileWorld.Core.RiverLandform.AlluvialPlain) != 0)
+            {
+                plains++;
+                Assert.GreaterOrEqual(depth, 0.1f);
+                Assert.Greater(before.Hydrology.CatchmentKm2[i], 0);
+            }
+            if ((kind & TileWorld.Core.RiverLandform.Delta) != 0)
+            {
+                deltas++;
+                Assert.AreEqual(0, before.Hydrology.CatchmentKm2[i]);
+                Assert.Greater(water.BedM[i], 0);
+                Assert.Greater((int)map.Ecology.Biomes[i], 1);
+            }
+            if ((kind & TileWorld.Core.RiverLandform.SeaMouth) != 0)
+            {
+                mouths++;
+                Assert.AreEqual(i, water.Watersheds.Outlet[i]);
+                Assert.AreEqual(0, water.CatchmentKm2[next]);
+            }
+            if ((kind & TileWorld.Core.RiverLandform.LakeInlet) != 0)
+            {
+                inlets++;
+                Assert.Greater(water.LakeDepthM[next], 0);
+            }
+        }
+        Assert.Greater(plains, 0);
+        Assert.Greater(deltas, 0);
+        Assert.Greater(mouths, 0);
+        Assert.Greater(inlets, 0);
+        Assert.That(volume, Is.EqualTo(sediment.DepositedKm3).Within(0.001));
+        Assert.Greater(sediment.TrappedKm3, 0);
+        Assert.Greater(sediment.ExportedKm3, 0);
+        Assert.That(volume + sediment.TrappedKm3 + sediment.ExportedKm3,
+            Is.EqualTo(sediment.SupplyKm3).Within(0.001));
+
+        p.ErosionStrength = 0;
+        var routed = new TileWorld.Core.WorldHydrology(new TileWorld.Core.WorldField(p), width, height,
+            water.BedM, waterBalance: true);
+        CollectionAssert.AreEquivalent(water.LavaPools.SelectMany(pool => pool.Cells),
+            routed.LavaPools.SelectMany(pool => pool.Cells));
+        CollectionAssert.AreEqual(routed.Receiver, water.Receiver);
+        CollectionAssert.AreEqual(routed.FlowM3S, water.FlowM3S);
+        CollectionAssert.AreEqual(routed.LakeDepthM, water.LakeDepthM);
+    }
+
+    [Test]
+    public void Sediment_RespectsDryWorldsAndIgnoresChannelDisplayFilters()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        TileWorld.Core.WorldHydrology Generate(bool sediment = true) =>
+            new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 193, 129,
+                waterBalance: true, sediment: sediment).Hydrology;
+        var normal = Generate();
+        p.HeadwaterKm = 200;
+        p.MinLakeKm2 = 0;
+        p.CatchmentKm2 = 8000;
+        p.RiverWidth = 25;
+        var filtered = Generate();
+        CollectionAssert.AreEqual(normal.BedM, filtered.BedM);
+        CollectionAssert.AreEqual(normal.Sediment.LoadKm3, filtered.Sediment.LoadKm3);
+        p.SedimentSupply = 0;
+        var off = Generate();
+        var legacy = Generate(false);
+        CollectionAssert.AreEqual(legacy.BedM, off.BedM);
+        CollectionAssert.AreEqual(legacy.Rivers, off.Rivers);
+        CollectionAssert.AreEqual(legacy.FlowM3S, off.FlowM3S);
+        Assert.AreEqual(0, off.Sediment.SupplyKm3);
+        p.SedimentSupply = 101;
+        Assert.Throws<ArgumentOutOfRangeException>(() => Generate());
+        p.SedimentSupply = 100;
+        p.MoistureSupply = 0;
+        var dry = Generate();
+        Assert.AreEqual(0, dry.Sediment.SupplyKm3);
+        Assert.IsTrue(dry.Sediment.Landforms.All(v => v == TileWorld.Core.RiverLandform.None));
+        p.MoistureSupply = 100;
+        p.ErosionStrength = 0;
+        Assert.AreEqual(0, Generate().Sediment.DepositedKm3);
+    }
+
+    [Test]
+    public void Watersheds_TraceEveryCellAndPartitionVisibleRiversOnARectangle()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.HeadwaterKm = p.EvaporationStrength = 0;
+        p.CatchmentKm2 = 100;
+        const int width = 145, height = 81;
+        var field = new TileWorld.Core.WorldField(p);
+        var map = new TileWorld.Core.WorldRaster(field, width, height, watersheds: true);
+        var water = map.Hydrology;
+        var network = water.Watersheds;
+        var previous = new TileWorld.Core.WorldRaster(field, width, height, waterBalance: true);
+        Assert.IsNull(previous.Hydrology.Watersheds);
+        CollectionAssert.AreEqual(previous.Rivers, map.Rivers);
+        CollectionAssert.AreEqual(previous.Hydrology.Receiver, water.Receiver);
+        int n = water.Receiver.Length;
+        double dx = (double)p.WidthKm / (width - 1), dy = (double)p.HeightKm / (height - 1);
+        var samples = new int[n];
+        var lengths = new double[n];
+        var longest = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            int outlet = network.Outlet[i];
+            if (water.CatchmentKm2[i] == 0)
+            {
+                Assert.AreEqual(-1, outlet);
+                Assert.AreEqual(-1, network.Source[i]);
+                continue;
+            }
+            int end = i, hops = 0;
+            while (water.Receiver[end] >= 0 && water.CatchmentKm2[water.Receiver[end]] > 0)
+            {
+                if (++hops >= n) Assert.Fail("Cycle in watershed");
+                end = water.Receiver[end];
+            }
+            Assert.AreEqual(end, outlet);
+            samples[end]++;
+            if (network.StreamOrder[i] == 0) continue;
+            Assert.AreEqual(0, water.LakeDepthM[i]);
+            int source = network.Source[i], next = water.Receiver[i];
+            Assert.AreEqual(outlet, network.Outlet[source]);
+            Assert.AreEqual(source, network.Source[source]);
+            Assert.Greater(map.Rivers[i], 0);
+            lengths[source] += i / height == next / height ? dy :
+                i % height == next % height ? dx : Math.Sqrt(dx * dx + dy * dy);
+        }
+        Assert.That(network.StreamOrder.Max(), Is.GreaterThan(1));
+        Assert.That(lengths.Sum(), Is.EqualTo(water.ChannelKm).Within(0.001));
+        for (int i = 0; i < n; i++)
+        {
+            if (network.StreamOrder[i] == 0) continue;
+            Assert.That(network.LengthKm[i], Is.EqualTo(lengths[network.Source[i]]).Within(0.01));
+            int outlet = network.Outlet[i];
+            longest[outlet] = Math.Max(longest[outlet], network.LengthKm[i]);
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if (samples[i] == 0) continue;
+            Assert.AreEqual(samples[i] * dx * dy, water.CatchmentKm2[i]);
+            if (longest[i] > 0) Assert.AreEqual(longest[i], network.LengthKm[network.Source[i]]);
+        }
+    }
+
+    [Test]
+    public void Watersheds_StrahlerOrderMergesEqualTributariesOnlyOnce()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.HeadwaterKm = p.EvaporationStrength = p.ErosionStrength = 0;
+        p.CatchmentKm2 = 1;
+        p.WidthKm = p.HeightKm = 600;
+        const int size = 17;
+        var bed = Enumerable.Repeat(-5f, size * size).ToArray();
+        for (int x = 1; x < size - 1; x++)
+        for (int y = 1; y < size - 1; y++)
+            bed[TileWorld.Core.MathUtility.MapIndex(x, y, size)] = 100 + 20 * y + 40 * Math.Abs(x - 8);
+        var water = new TileWorld.Core.WorldHydrology(p, size, size, bed, watersheds: true);
+        var order = water.Watersheds.StreamOrder;
+        bool merged = false;
+        for (int i = 0; i < bed.Length; i++)
+        {
+            if (order[i] == 0) continue;
+            var incoming = Enumerable.Range(0, bed.Length)
+                .Where(j => water.Receiver[j] == i && order[j] > 0)
+                .Select(j => (int)order[j]).OrderByDescending(v => v).ToArray();
+            int expected = incoming.Length == 0 ? 1 : incoming[0];
+            if (incoming.Length >= 2 && incoming[0] == incoming[1])
+            {
+                merged = true;
+                expected++;
+            }
+            Assert.AreEqual(expected, order[i]);
+        }
+        Assert.IsTrue(merged);
     }
 
     [Test]
@@ -1729,15 +2890,18 @@ public class WorldGenerationRegressionTests
         int pit = At(2, 2), spill = At(5, 3);
         bed[spill] = 20;
         TileWorld.Core.WorldHydrology Generate() =>
-            new TileWorld.Core.WorldHydrology(p, 7, 7, bed, waterBalance: true);
+            new TileWorld.Core.WorldHydrology(p, 7, 7, bed, watersheds: true);
         p.EvaporationStrength = 0;
         var wet = Generate();
+        Assert.AreEqual(wet.Watersheds.Outlet[spill], wet.Watersheds.Outlet[pit]);
         Assert.AreEqual(20, wet.LakeDepthM[pit]);
         Assert.AreEqual(0, wet.ClosedLakeCount);
         Assert.Greater(wet.FlowM3S[pit], 0);
         Assert.Greater(wet.FlowM3S[spill], wet.FlowM3S[pit]);
         p.EvaporationStrength = 100;
         var closed = Generate();
+        Assert.AreEqual(pit, closed.Watersheds.Outlet[pit]);
+        Assert.AreNotEqual(pit, closed.Watersheds.Outlet[spill]);
         Assert.AreEqual(1, closed.ClosedLakeCount);
         Assert.That(closed.LakeDepthM[pit], Is.GreaterThan(0).And.LessThan(20));
         Assert.Less(closed.LakeAreaKm2, wet.LakeAreaKm2);
@@ -1749,8 +2913,11 @@ public class WorldGenerationRegressionTests
         Assert.AreEqual(0, hidden.LakeCount);
         Assert.AreEqual(closed.OceanInflowM3S, hidden.OceanInflowM3S);
         CollectionAssert.AreEqual(closed.Receiver, hidden.Receiver);
+        CollectionAssert.AreEqual(closed.Watersheds.Outlet, hidden.Watersheds.Outlet);
         p.MinLakeKm2 = p.MoistureSupply = 0;
         var dry = Generate();
+        Assert.IsTrue(dry.Watersheds.StreamOrder.All(v => v == 0));
+        Assert.IsTrue(dry.Watersheds.Source.All(v => v == -1));
         Assert.AreEqual(0, dry.LakeCount);
         Assert.AreEqual(0, dry.ChannelKm);
         Assert.That(dry.FlowM3S.All(v => v == 0));
@@ -1786,9 +2953,73 @@ public class WorldGenerationRegressionTests
     }
 
     [Test]
-    public void Climate_ReversingWindSwapsTheRainShadowAcrossARidge()
+    public void Climate_MarineAirReachesEveryShoreAndFadesInland()
     {
         var p = TileWorld.Core.WorldSettings.Default;
+        p.WidthKm = p.HeightKm = 1200;
+        p.EdgeCoolingC = p.ErosionStrength = 0;
+        const int size = 121;
+        int Index(int x, int y) => TileWorld.Core.MathUtility.MapIndex(x, y, size);
+        var bed = new float[size * size];
+        for (int x = 0; x < size; x++)
+        for (int y = 0; y < size; y++)
+            bed[Index(x, y)] = x < 20 || x > 100 || y < 20 || y > 100 ? -50 : 10;
+        var water = new TileWorld.Core.WorldHydrology(p, size, size, bed);
+        foreach (int wind in new[] { 0, 2, 4, 6 })
+        {
+            p.WindFrom = wind;
+            var c = new TileWorld.Core.WorldClimate(p, water);
+            float Gain(int x, int y) => c.RelativeHumidity[Index(x, y)] - c.RegionalHumidity[Index(x, y)];
+            Assert.Greater(Gain(20, 60), Gain(23, 60));
+            Assert.Greater(Gain(23, 60), 0);
+            Assert.Greater(Gain(100, 60), 0);
+            Assert.Greater(Gain(60, 20), 0);
+            Assert.Greater(Gain(60, 100), 0);
+            Assert.AreEqual(0, Gain(60, 60));
+            Assert.AreEqual(0, Gain(19, 60));
+        }
+    }
+
+    [Test]
+    public void Ecology_CoastalHumidityReducesSoilLossButKeepsRegionalEvaporation()
+    {
+        var p = TileWorld.Core.WorldSettings.Default;
+        p.RiparianSupply = 0;
+        var map = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 241, 161, ecology: true);
+        var climate = map.Climate;
+        // With no evaporation, the soil index isolates rainfall and retention.
+        p.EvaporationStrength = 0;
+        var reference = new TileWorld.Core.WorldRaster(new TileWorld.Core.WorldField(p), 241, 161, ecology: true);
+        int humid = 0;
+        for (int i = 0; i < map.ElevationM.Length; i++)
+        {
+            if (map.Hydrology.CatchmentKm2[i] == 0 || map.Hydrology.LakeDepthM[i] > 0) continue;
+            double rate = 900 * Math.Exp(0.05 * (climate.TemperatureC[i] - 15));
+            double regional = rate * (1.4 - 0.008 * climate.RegionalHumidity[i]);
+            if (Math.Abs(regional - map.Hydrology.PotentialEvaporationMm[i]) > 0.001)
+                Assert.Fail("Local humidity changed the water budget at " + i);
+            if (climate.RelativeHumidity[i] <= climate.RegionalHumidity[i]) continue;
+            // The wetter reference can have larger lakes. Avoid altered bank
+            // slopes and rescale its rainfall before comparing plant losses.
+            var lakes = reference.Hydrology.LakeDepthM;
+            if (lakes[i] + lakes[i-1] + lakes[i+1] + lakes[i-map.Height] + lakes[i+map.Height] > 0) continue;
+            if (reference.Climate.RainfallMm[i] <= 0) continue;
+            double dry = 1 - reference.Ecology.SoilMoisture[i] / 100.0;
+            if (dry < 0.05 || dry > 0.95) continue;
+            double rainRatio = climate.RainfallMm[i] / reference.Climate.RainfallMm[i];
+            double regionalSoil = 100 * (1 - Math.Pow(dry, rainRatio * 160 / (regional + 160)));
+            double local = rate * (1.4 - 0.008 * climate.RelativeHumidity[i]);
+            double expected = 100 * (1 - Math.Pow(dry, rainRatio * 160 / (local + 160)));
+            if (Math.Abs(map.Ecology.SoilMoisture[i] - expected) > 0.001)
+                Assert.Fail("Incorrect coastal soil moisture at " + i);
+            if (map.Ecology.SoilMoisture[i] > regionalSoil + 0.5) humid++;
+        }
+        Assert.Greater(humid, 0);
+    }
+
+    private static TileWorld.Core.WorldHydrology ClimateRidge(out TileWorld.Core.WorldSettings p)
+    {
+        p = TileWorld.Core.WorldSettings.Default;
         p.WidthKm = 2400;
         p.HeightKm = 1200;
         p.EdgeCoolingC = 0;
@@ -1800,14 +3031,80 @@ public class WorldGenerationRegressionTests
         for (int y = 0; y < height; y++)
             bed[Index(x, y)] = x < 70 || x > 170 || y == 0 || y == height - 1
                 ? -100 : 100 + Math.Max(0, 3000 - 200 * Math.Abs(x - 120));
-        var water = new TileWorld.Core.WorldHydrology(p, width, height, bed);
+        return new TileWorld.Core.WorldHydrology(p, width, height, bed);
+    }
+
+    // Area-weighted annual means measured on the fixed ridge before seasonal
+    // redistribution. Half the water supply should halve the budget.
+    [TestCase(6, 1042.85878)]
+    [TestCase(2, 1043.61602)]
+    [TestCase(3, 1041.50267)]
+    public void Climate_SeasonalWindsPreserveAnnualRainBudget(int wind, double referenceMm)
+    {
+        var water = ClimateRidge(out var p);
+        p.WindFrom = wind;
+        const int width = 241, height = 121;
+        foreach (int supply in new[] { 50, 100 })
+        foreach (int share in new[] { 40, 60, 80, 100 })
+        {
+            p.MoistureSupply = supply;
+            p.PrevailingWindPercent = share;
+            var rain = new TileWorld.Core.WorldClimate(p, water).RainfallMm;
+            double sum = 0;
+            for (int x = 0; x < width; x++)
+            for (int y = 0; y < height; y++)
+            {
+                double area = (x == 0 || x == width - 1 ? 0.5 : 1) * (y == 0 || y == height - 1 ? 0.5 : 1);
+                sum += rain[TileWorld.Core.MathUtility.MapIndex(x, y, height)] * area;
+            }
+            Assert.AreEqual(referenceMm * supply / 100, sum / ((width - 1) * (height - 1)), 0.01,
+                $"Supply {supply}%, prevailing wind {share}%");
+        }
+    }
+
+    [Test]
+    public void Climate_PrevailingWindShareStrengthensRainShadowAndRespectsLimits()
+    {
+        var water = ClimateRidge(out var p);
+        Assert.AreEqual(60, p.PrevailingWindPercent);
+        double windward = 0, lee = double.PositiveInfinity;
+        double Mean(float[] field, int x) => Enumerable.Range(30, 61)
+            .Average(y => field[TileWorld.Core.MathUtility.MapIndex(x, y, 121)]);
+        foreach (int share in new[] { 40, 60, 80, 100 })
+        {
+            p.PrevailingWindPercent = share;
+            var climate = new TileWorld.Core.WorldClimate(p, water);
+            double nextWindward = Mean(climate.RainfallMm, 112);
+            double nextLee = Mean(climate.RainfallMm, 128);
+            Assert.Greater(nextWindward, windward);
+            Assert.Less(nextLee, lee);
+            Assert.Greater(nextWindward, nextLee);
+            Assert.That(climate.RelativeHumidity.All(v => v >= 0 && v <= 100));
+            windward = nextWindward;
+            lee = nextLee;
+        }
+        foreach (int invalid in new[] { 39, 101 })
+        {
+            p.PrevailingWindPercent = invalid;
+            Assert.Throws<ArgumentOutOfRangeException>(() => new TileWorld.Core.WorldClimate(p, water));
+        }
+    }
+
+    [Test]
+    public void Climate_ReversingWindSwapsTheRainShadowAcrossARidge()
+    {
+        var water = ClimateRidge(out var p);
         p.WindFrom = 6;
         var west = new TileWorld.Core.WorldClimate(p, water);
         p.WindFrom = 2;
         var east = new TileWorld.Core.WorldClimate(p, water);
         p.RainShadow = 0;
         var flat = new TileWorld.Core.WorldClimate(p, water);
-        double Mean(float[] field, int x) => Enumerable.Range(30, 61).Average(y => field[Index(x, y)]);
+        double Mean(float[] field, int x) => Enumerable.Range(30, 61)
+            .Average(y => field[TileWorld.Core.MathUtility.MapIndex(x, y, 121)]);
+        // Reverse-season rain reaches both lee slopes (previously under 180 mm).
+        Assert.Greater(Mean(west.RainfallMm, 128), 350);
+        Assert.Greater(Mean(east.RainfallMm, 112), 350);
         Assert.Greater(Mean(west.RainfallMm, 112), 2 * Mean(west.RainfallMm, 128));
         Assert.Greater(Mean(east.RainfallMm, 128), 2 * Mean(east.RainfallMm, 112));
         Assert.Greater(Mean(east.RainfallMm, 128), Mean(flat.RainfallMm, 128));

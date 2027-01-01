@@ -8,6 +8,9 @@ namespace TileWorld.Core
     public sealed class WorldClimate
     {
         public readonly float[] TemperatureC, RainfallMm, RelativeHumidity;
+        // Regional air drives basin-scale evaporation. RelativeHumidity also
+        // includes near-surface marine air for vegetation and the climate map.
+        public readonly float[] RegionalHumidity;
         private readonly int width, height;
         private readonly double dx, dy;
 
@@ -51,7 +54,11 @@ namespace TileWorld.Core
                     capacity[i] = (float)seaC;
                 }
             }
-            if (p.MoistureSupply == 0) return;
+            if (p.MoistureSupply == 0)
+            {
+                RegionalHumidity = RelativeHumidity;
+                return;
+            }
 
             // Smoothed relief approximates the terrain encountered by a
             // moving air mass. Short, steep raster steps should not empty it.
@@ -63,26 +70,81 @@ namespace TileWorld.Core
                 capacity[i] = (float)Math.Exp(0.042 * (Math.Max(-50, Math.Min(40, airC)) - 20));
             }
 
-            // WindFrom is the source bearing. Use a fan of secondary winds
-            // for an annual mean instead of extending a single ridge forever.
+            // WindFrom is the source bearing. Sum seasonal contributions
+            // to both rainfall and humidity. The last argument tracks the
+            // annual rain budget on the same terrain and lake surface.
+            var budget = maritime;
+            Array.Clear(budget, 0, count);
             double bearing = p.WindFrom * 45;
-            Transport(bearing, 0.46);
-            Transport(bearing - 32, 0.20);
-            Transport(bearing + 32, 0.20);
-            Transport(bearing - 115, 0.07);
-            Transport(bearing + 115, 0.07);
+            // Split the remaining year 2:1:1 between reverse and crosswinds.
+            // Keep the default 34/13/13 fan, narrowing it above 60% so that
+            // 100% transports air from exactly one bearing.
+            double prevailing = p.PrevailingWindPercent / 100.0;
+            double reverse = (100 - p.PrevailingWindPercent) / 200.0;
+            double flank = 0.13 * Math.Min(prevailing / 0.60, reverse / 0.20);
+            Transport(bearing, prevailing - 2 * flank, 0.46);
+            Transport(bearing - 32, flank, 0.20);
+            Transport(bearing + 32, flank, 0.20);
+            Transport(bearing + 180, reverse * 0.6, 0);
+            Transport(bearing + 180 - 32, reverse * 0.2, 0);
+            Transport(bearing + 180 + 32, reverse * 0.2, 0);
+            Transport(bearing - 90, reverse / 2, 0);
+            Transport(bearing + 90, reverse / 2, 0);
+            // Only the reference budget uses the two oblique directions.
+            Transport(bearing - 115, 0, 0.07);
+            Transport(bearing + 115, 0, 0.07);
             Smooth(RainfallMm, scratch, 9, cancellation);
+            Smooth(budget, scratch, 9, cancellation);
+            // Smoothing at finite edges can change the integral. Normalize
+            // after smoothing, before runoff, without flattening rain shadows.
+            double total = AreaSum(RainfallMm);
+            double scale = total > 0 ? AreaSum(budget) / total : 1;
             Smooth(RelativeHumidity, scratch, 8, cancellation);
+            // Reuse the transport buffers. Only open sea contributes to local
+            // mixing, regardless of the prevailing wind or displayed lakes.
+            RegionalHumidity = capacity;
+            for (int i = 0; i < count; i++)
+            {
+                RainfallMm[i] = (float)(RainfallMm[i] * scale);
+                maritime[i] = water.CatchmentKm2[i] == 0 ? 1 : 0;
+            }
+            Smooth(maritime, scratch, 32, cancellation);
+            Smooth(maritime, scratch, 20, cancellation);
+            double supplyFactor = Math.Min(1, p.MoistureSupply * 0.01);
             for (int i = 0; i < count; i++)
             {
                 // Cooler air near a summit reaches saturation more readily.
                 double difference = 0.0065 * (water.BedM[i] + water.LakeDepthM[i] - surface[i]);
                 double local = water.CatchmentKm2[i] == 0 ? 0 : Math.Max(-6, Math.Min(6, difference));
-                RelativeHumidity[i] = (float)Math.Min(100, RelativeHumidity[i] * Math.Exp(0.035 * local));
+                float regional = (float)Math.Min(100, RelativeHumidity[i] * Math.Exp(0.035 * local));
+                RegionalHumidity[i] = RelativeHumidity[i] = regional;
+                if (water.CatchmentKm2[i] == 0 || maritime[i] <= 0) continue;
+                // Low coasts mix most strongly. Fade inland, above the marine
+                // layer and near saturation, without adding precipitation.
+                double altitude = Math.Max(0, water.BedM[i] + water.LakeDepthM[i]);
+                double mixing = 0.85 * maritime[i] * supplyFactor * Math.Exp(-altitude / 400);
+                RelativeHumidity[i] = (float)(regional + (100 - regional) * mixing);
             }
 
-            void Transport(double degrees, double weight)
+            // The samples include both endpoints. Edges cover half a cell,
+            // corners a quarter. The common dx * dy cancels in the ratio.
+            double AreaSum(float[] field)
             {
+                double sum = 0;
+                for (int x = 0; x < width; x++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    int start = MathUtility.MapIndex(x, 0, height);
+                    double column = 0.5 * (field[start] + field[start + height - 1]);
+                    for (int y = 1; y < height - 1; y++) column += field[start + y];
+                    sum += x == 0 || x == width - 1 ? 0.5 * column : column;
+                }
+                return sum;
+            }
+
+            void Transport(double degrees, double weight, double budgetWeight)
+            {
+                if (weight == 0 && budgetWeight == 0) return;
                 double theta = degrees * Math.PI / 180;
                 double vx = -Math.Sin(theta) / dx, vy = -Math.Cos(theta) / dy;
                 bool alongX = Math.Abs(vx) >= Math.Abs(vy);
@@ -130,11 +192,23 @@ namespace TileWorld.Core
                         double excess = Math.Max(0, vapour - loss - cap * supply);
                         loss += excess * (1 - Math.Exp(-km / 40));
                         scratch[i] = (float)(vapour - loss);
-                        RainfallMm[i] += (float)(weight * 760000 * loss / km);
-                        RelativeHumidity[i] += (float)(weight * 100 * Math.Min(1, vapour / cap));
+                        double rain = 760000 * loss / km;
+                        if (weight > 0)
+                        {
+                            RainfallMm[i] += (float)(weight * rain);
+                            RelativeHumidity[i] += (float)(weight * 100 * Math.Min(1, vapour / cap));
+                        }
+                        if (budgetWeight > 0) budget[i] += (float)(budgetWeight * rain);
                     }
                 }
             }
+        }
+
+        internal double EvaporationDemand(WorldSettings p, int i, float humidity)
+        {
+            return 900 * (p.EvaporationStrength / 100.0)
+                * Math.Exp(0.05 * (TemperatureC[i] - 15))
+                * (1.4 - 0.008 * humidity);
         }
 
         // Separable moving average, truncated at the border. Radius is in km.

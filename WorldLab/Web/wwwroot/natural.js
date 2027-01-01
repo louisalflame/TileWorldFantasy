@@ -17,7 +17,17 @@ const landCover = [
     ['a58b74','807e7c', 0,80],          // exposed rock
     ['d7e2e7','fafbf9', 0,85],          // snow
     ['6aab79','378a73',75,100],         // wetland
-    ['93b34b','4a9e53',40,85]           // oasis
+    ['93b34b','4a9e53',40,85],          // oasis
+    ['8cbb55','5db660',47,92],         // moist meadow
+    ['d4b46e','c3b860',29,36],         // dry steppe
+    ['9ca54c','548946',36,85],         // wooded grassland
+    ['a1c762','63be7b',45,88],         // flood meadow
+    ['518d43','226947',45,90],         // riparian forest
+    ['e2bc83','c5a261',12,20],         // semi-desert
+    ['608a54','315e4b',44,92],         // mixed forest
+    ['317455','15513e',76,100],        // temperate rainforest
+    ['427d63','215b53',81,100],        // swamp forest
+    ['74453c','453735', 0,100]         // volcanic barrens
 ].map(entry => {
     if (!entry) return null;
     const [dry, wet, low, high] = entry;
@@ -33,7 +43,9 @@ function naturalLandColors(map) {
     const base = new Uint8ClampedArray(3 * biome.length);
     const ground = new Uint8ClampedArray(base.length);
     const spacing = settings.widthKm / (map.width - 1);
-    const rock = [149,134,117], sand = [235,214,164];
+    const rock = [149,134,117];
+    // CoastalHabitat order. Keep the underlying vegetation visible.
+    const shoreColors = [null, null, [235,214,164], [166,165,106], [173,154,136], [143,130,87], [24,101,87]];
     const offsets = [-height-1,-height,-height+1,-1,1,height-1,height,height+1];
     for (let i = 0; i < biome.length; i++) {
         const cover = landCover[biome[i]];
@@ -48,12 +60,12 @@ function naturalLandColors(map) {
         const id = biome[i];
         if (!landCover[id]) continue;
         const h = elevation[i], k = 3*i;
-        let weight = id >= 12 ? 16 : 4;
+        const localized = (id >= 12 && id <= 15) || id === 19 || id === 20 || id >= 24;
+        let weight = localized ? 16 : 4;
         let r = base[k] * weight, g = base[k+1] * weight, b = base[k+2] * weight;
-        let coast = false, relief = 0;
+        let relief = 0;
         for (const offset of offsets) {
             const j = i + offset;
-            if (biome[j] === 0) coast = true;
             if (biome[j] < 2) continue;
             const step = Math.abs(h - elevation[j]);
             relief = Math.max(relief, step);
@@ -65,14 +77,17 @@ function naturalLandColors(map) {
         }
         // Steep uplands show rock through the vegetation. Only actual
         // coastal lowlands get sand, never inland basins at sea level.
-        const cliff = id === 13 ? 0 : Math.min(0.68, Math.max(0, relief / spacing - 35) / 240);
-        const beach = coast && id < 12 ? 0.72 * Math.max(0, 1 - Math.max(0, h) / 65) : 0;
+        const cliff = id === 13 ? 0 : Math.max(map.coasts[i] === 1 ? 0.62 : 0,
+            Math.min(0.68, Math.max(0, relief / spacing - 35) / 240));
+        const coast = map.coasts[i], shoreColor = shoreColors[coast];
+        const shore = coast === 6 ? 0.75 : localized ? 0 : coast === 3 ? 0.35
+            : coast === 2 ? 0.72 * Math.max(0, 1 - Math.max(0, h) / 65) : 0.52;
         const grain = Math.imul(i ^ settings.seed, 0x45d9f3b);
         const tint = 1 + (((grain ^ (grain >>> 16)) & 255) / 255 - 0.5) * (id === 13 ? 0.035 : 0.11);
         for (let c = 0; c < 3; c++) {
             const mixed = (c === 0 ? r : c === 1 ? g : b) / weight;
             const surface = mixed + (rock[c] - mixed) * cliff;
-            ground[k+c] = (surface + (sand[c] - surface) * beach) * tint;
+            ground[k+c] = (shoreColor ? surface + (shoreColor[c] - surface) * shore : surface) * tint;
         }
     }
     return map.ground = ground;

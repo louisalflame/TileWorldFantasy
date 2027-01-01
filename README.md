@@ -10,35 +10,129 @@ Alternatively run `dotnet run --project WorldLab/Web -c Release` from this direc
 open [the local map](http://127.0.0.1:5274/). No Unity installation or Node build is needed.
 Keep the server running while using the page. Press Ctrl+C in its console to stop it.
 
-Pick a group in the sidebar, adjust its settings and press **重新生成** or roll the dice for
-a new seed. Use **河湖** to tune erosion, streams and lakes. Under **日常探索**, select
+Start in **生成設定 → 世界** to choose a seed, preset and map size. Adjust any group and
+press **重新生成** to apply all settings. A gold dot marks groups with pending edits.
+Switch to **地圖資料** for statistics and filters on the displayed map. Switching panels
+preserves pending edits. Use **生成設定 → 河湖** to tune erosion, streams and lakes. Under **日常探索**, select
 **水系** for water depth and catchments. Under **生成機制分析**, select **侵蝕** for
-incision in metres. Each group remembers its last layer until reload. In **自然地形** and **海拔**,
-toggle **侵蝕前地形** to see the original terrain. Pan, zoom and export the current layer as PNG.
+incision in metres. Each group remembers its last layer until reload. Rivers and lakes
+are shown automatically on terrain maps. Pan, zoom and export the current layer as PNG.
+
+Open **地圖資料 → 大陸與島嶼** or click land in **自然地形** to highlight a
+landmass and see its area, highest point and three most common biomes.
+The list separates **大陸**, **島群** and **零散島嶼**. A continent covers at
+least 5% of the whole map. An island group needs a dense patch of at least
+five islands large enough to count at the world scale. Tiny islets can join
+a nearby group. Isolated pairs and triples stay separate. Click a group to highlight all
+its islands or expand its arrow to select one. Each island links back to
+its group. Click **定位最高點** to zoom in, or click the ocean to clear the
+selection. Inland lakes connect their shores but contribute no land area.
+
+Open **地圖資料 → 地形** or **日常探索 → 地形分區** to explore plains, hills,
+mountains, plateaus and basins. Select a type to highlight it worldwide or click
+one contiguous region to see its area, mean elevation, climate and top three
+biomes. The analysis excludes oceans and lakes and leaves the generated map unchanged.
+
+Use **生成設定 → 地底資源** to choose among ten basic resources, adjust density
+and deposit scale, and change the frequency of gold, silver and gems.
+Raise **資源集中度** (default 40%) to cluster deposits of the same kind without
+changing target counts. Open **日常探索 → 地底資源** or **地圖資料 → 資源**
+to filter by land or seabed, kind and depth. Seabed deposits include shelf oil
+and less common iron, copper, gold, silver and sulfur on oceanic crust.
+Click a deposit to see its size, richness, depth and mapped area. Select a
+kind and expand **逐處查看** to locate individual deposits.
+
+Use **生成設定 → 魔力** to tune ambient strength, ley line density, spring density
+and spread. Set strength to 0% to turn magic off. Open **地圖資料 → 魔力** or
+**日常探索 → 魔力分布** to highlight one of five concentration levels or inspect
+any location. Gold lines and stars follow active plate boundaries. Cyan ones
+can appear independently anywhere on land or at sea. [Untyped magic](WorldLab/README.md#無屬性魔力)
+leaves terrain, habitats and deposits unchanged.
+
+Open **地圖資料 → 海洋** from any layer to see ocean and lake depths and seabed statistics.
+Select **海拔與水深** for a shaded map with separate land elevation and water
+depth scales. Lakes use depth below their own surface. Click a seabed feature
+in **海洋** to highlight it on this map.
+
+Select **生成機制分析 → 沉積** to see alluvial plains in gold, delta land in orange,
+sea outlets as circles and lake inlets as squares. Hover for deposit thickness.
+Change **生成設定 → 河湖 → 泥沙供應比例** and regenerate to see how deposition changes the
+shoreline and drainage. The default sediment supply is 60%.
+
+Select **流域** under **日常探索** to see basins with visible rivers. Other land
+appears in gray. Click a colored area to isolate a basin or a channel in **水系** or **流域** to highlight its
+upstream catchment and downstream route. The route keeps the original widths of
+tributaries and main channels. **地圖資料 → 河湖** shows the stream order, river length,
+source elevation, flow and outlet type. Click the background or **顯示全部** to clear.
+
+Use **生成設定 → 世界** to edit the seed, generate
+with a random seed, reset all fields or select **標準**, **群島**, **乾燥** or **冰封**.
+Switching presets keeps the seed and replaces all other generation settings.
+Press **重新生成** to apply. The summary above the button shows the edited preset and seed.
+**生成設定 → 海洋** controls sea level and the open ocean border.
+
+Open **世界設定檔** to download the displayed world's settings as JSON or load a file
+and regenerate the map. Regenerate before saving to include pending edits.
+Only [current-version settings files](WorldLab/README.md#世界設定檔) are supported.
+An incompatible file leaves the displayed map and pending edits intact.
 
 Use **氣候** to change the temperature gradient, prevailing wind, moisture supply and
-orographic rainfall. Under **日常探索**, hover over **氣溫**, **降雨** or **空氣濕度** maps
+orographic rainfall. Under **生成機制分析**, hover over **氣溫**, **降雨** or **空氣濕度** maps
 to read annual mean temperature, annual precipitation and relative humidity together.
+Adjust **盛行風占比** from 40% to 100% in steps of five percentage points.
+Half the remaining share goes to seasonal reversals and a quarter to each
+crosswind. The default is 60% prevailing, 20% reverse and 10% from each side.
+The shares update immediately. Press **重新生成** to apply the change.
+Rainfall is calibrated over land and ocean together. Local rainfall, runoff
+and lake area can change as rain shifts across a mountain range.
+Near-surface humidity increases on low coasts facing any direction. This reduces
+plant water loss. Regional humidity still drives the river and lake water budget.
 Reverse the wind and regenerate to compare rain shadows. Adjust **蒸發強度** to see
 how runoff, lake levels and river discharge respond. In **水系**, purple lakes have no
 outflow and teal lakes spill downstream. **水分收支** under **生成機制分析** shows
 annual rainfall minus potential evaporation. Terrain incision remains fixed across climates.
 
-Select **土壤濕度** for a 0–100 soil moisture index or **生態分布** for terrestrial
-biomes. The **生態** sidebar controls soil retention and nearby river and lake influence.
-Click a biome's color swatch to isolate its distribution and click again to restore the map.
-Biome percentages exclude oceans and lakes. The web preview has no biome quotas.
+Select **生成機制分析 → 土壤濕度** for the 0–100 soil moisture index or
+**日常探索 → 生態分布** for habitats.
+Under **生成設定 → 生態**, adjust soil retention, nearby water influence and
+the distribution of 24 land biomes. **河湖補水強度** controls both the strength
+and reach of moisture along riverbanks and lakeshores. Larger lakes and rivers
+support wider green belts on flat ground. Lower **森林形成傾向** to 65% for more
+moist meadows without increasing lake area. Increase **植被分布尺度** for
+larger patches of grassland and forest.
+In **地圖資料 → 生態 → 陸地生態**, click a biome's color swatch to isolate its distribution and click again to restore the map.
+All five groups and their individual land biomes use total land area for percentages. The web preview has no biome quotas.
+
+Choose **地圖資料 → 生態 → 水域生態** for 22 [river, lake, coastal and marine habitats](WorldLab/README.md#水域生態).
+Rapids and lowland rivers use channel length, excluding the final segment
+entering the sea. **海岸與河口** compares rocky shores, sandy and gravel beaches, mudflats, mangroves and estuaries
+by area. These belts extend inland according to relief, flow and sediment,
+preserving the underlying land biome. Highlighting keeps their extent unchanged.
+Mangroves grow inland through warm, moist lowland forests along gentle shores.
+Lakes, shallow seas and deep seas each use their own surface area.
+Shallow habitats include reefs, seagrass and kelp forests. Below 200 m,
+the map distinguishes plains, slopes, seamounts, submarine canyons and trenches.
+
+Use **山系** to adjust volcano density and scale. Both default to 100%.
+Select **生成機制分析 → 火山活動** to inspect cones, shields, calderas, volcanic
+islands, submarine volcanoes and deep-sea vent fields. Volcanoes shape the
+terrain before climate and drainage. Flank vents form secondary peaks, and older
+mountains have deeper radial valleys and more gaps in their crater rims.
+Volcanic barrens follow the irregular rim and downhill paths on active slopes.
+Some enclosed active craters hold lava lakes or, in large calderas, lava seas.
+Select **岩漿湖** or **岩漿海** under **地圖資料 → 火山**, then use the locate button
+to visit each pool. They do not contribute to freshwater or lake statistics.
+See [volcanic terrain](WorldLab/README.md#火山地形與熱泉) for the classification rules.
 
 **自然地形** uses the generated biomes and soil moisture to color the land, with
 shaded relief and softer transitions between habitats. Hover for the local biome and
-soil index. **侵蝕前地形** keeps elevation colors because ecology is computed after erosion.
+soil index.
 
-Adjust continental elongation, clustering and baseline land coverage in **大陸**. Tune
-shoreline detail, peninsula reach and island density in **海岸**. Compare the same world
-using **細化前** and **細化後**.
-Both views use the same plate geometry and natural mountain belts. Tune belt width,
+The **大陸** panel groups eight sliders under **大陸輪廓** for continent
+shape and coverage and **海岸與群島** for shoreline detail, peninsula reach and
+island density. Use **山系** to tune belt width,
 continuity and relative age. Use **構造升降** to inspect height changes relative to
-stationary plates in the selected view.
+stationary plates.
 Follow the [generation roadmap](https://github.com/louisalflame/TileWorldFantasy/issues/1).
 See [WorldLab notes](WorldLab/README.md) for the core API, units and limitations.
 

@@ -10,6 +10,8 @@ namespace TileWorld.Core
     {
         public readonly float[] BedM, LakeDepthM, CatchmentKm2, Rivers;
         public readonly int[] Receiver;
+        public readonly WorldWatersheds Watersheds;
+        public readonly WorldSediment Sediment;
         public int LakeCount { get; private set; }
         public double LakeAreaKm2 { get; private set; }
         public double ChannelKm { get; private set; }
@@ -19,7 +21,19 @@ namespace TileWorld.Core
         private readonly double dx, dy, area;
 
         public WorldHydrology(WorldSettings settings, int width, int height, float[] elevationM,
-            CancellationToken cancellation = default, bool waterBalance = false)
+            CancellationToken cancellation = default, bool waterBalance = false, bool watersheds = false,
+            bool sediment = false)
+            : this(settings, width, height, elevationM, cancellation, waterBalance, watersheds, sediment, null) { }
+
+        // A bare external heightmap has no volcanic sources. When rerouting
+        // a generated surface, retain its field so hot vents remain sinks.
+        public WorldHydrology(WorldField field, int width, int height, float[] elevationM,
+            CancellationToken cancellation = default, bool waterBalance = false, bool watersheds = false,
+            bool sediment = false)
+            : this(field.Settings, width, height, elevationM, cancellation, waterBalance, watersheds, sediment, field.Volcanoes) { }
+
+        private WorldHydrology(WorldSettings settings, int width, int height, float[] elevationM,
+            CancellationToken cancellation, bool waterBalance, bool watersheds, bool sediment, VolcanicField volcanoes)
         {
             settings.Validate();
             if (width < 2 || height < 2 || elevationM == null || (long)width * height != elevationM.Length)
@@ -30,6 +44,18 @@ namespace TileWorld.Core
             dy = (double)settings.HeightKm / (height - 1);
             area = dx * dy;
             BedM = (float[])elevationM.Clone();
+            if (volcanoes != null)
+            {
+                foreach (var c in volcanoes.Centers)
+                {
+                    if (c.State != VolcanoState.Active) continue;
+                    // A stable per-vent magma supply independent of rainfall and sample density.
+                    double heat = (0.5 + 0.5 * Math.Sin(c.X * 17.3 + c.Y * 29.1 + c.Phase));
+                    if (heat < (c.Shape == VolcanoShape.Caldera ? 0.31 : 0.62)) continue;
+                    int center = MathUtility.MapIndex((int)Math.Round(c.X / dx), (int)Math.Round(c.Y / dy), height);
+                    hotCraters[center] = c;
+                }
+            }
             var parameters = new RiverRouting.Settings
             {
                 MIN_CATCHMENT = Math.Max(1f, (float)(settings.CatchmentKm2 / area)),
@@ -50,33 +76,60 @@ namespace TileWorld.Core
             if (settings.ErosionStrength > 0)
                 Incise(Route(true).Drainage, elevationM, settings.ErosionStrength / 100.0, cancellation);
 
+            waterBalance |= watersheds || sediment;
+            LakeDepthM = new float[BedM.Length];
+            CatchmentKm2 = new float[BedM.Length];
+            if (sediment)
+            {
+                Sediment = new WorldSediment(BedM.Length);
+                if (settings.SedimentSupply > 0 && settings.ErosionStrength > 0 && settings.MoistureSupply > 0)
+                {
+                    // Include small lakes as sediment traps regardless of the display filter.
+                    var probe = settings;
+                    probe.MinLakeKm2 = 0;
+                    var initial = Route(true).Drainage;
+                    Receiver = initial.Receiver;
+                    BalanceWater(initial, probe, cancellation);
+                    Sediment.Transport(this, settings, elevationM, initial.FloodOrder, cancellation);
+                    LavaPools.Clear();
+                    lava = null;
+                    Array.Clear(LakeDepthM, 0, LakeDepthM.Length);
+                    Array.Clear(CatchmentKm2, 0, CatchmentKm2.Length);
+                    LakeCount = ClosedLakeCount = 0;
+                    LakeAreaKm2 = OceanInflowM3S = 0;
+                }
+            }
             var final = Route(waterBalance);
             var drainage = final.Drainage;
             Receiver = drainage.Receiver;
-            LakeDepthM = new float[BedM.Length];
-            CatchmentKm2 = new float[BedM.Length];
             if (waterBalance)
             {
                 BalanceWater(drainage, settings, cancellation);
+                // Drawing releases the flood order. Keep the final lake-adjusted order for analysis.
+                var downstreamFirst = drainage.FloodOrder;
                 var draw = final.DrawChannels(width, height, BedM, parameters);
                 while (draw.MoveNext()) cancellation.ThrowIfCancellationRequested();
+                if (watersheds)
+                    Watersheds = new WorldWatersheds(this, downstreamFirst, drainage.VisibleChannel, cancellation);
+                Sediment?.Classify(this, drainage.VisibleChannel, cancellation);
             }
             else
             {
                 foreach (var basin in Basins(drainage.FilledHeight, null, cancellation))
-                    FillLake(basin, drainage.FilledHeight[basin[0]], settings.MinLakeKm2);
+                    if (!TryLava(basin, drainage.FilledHeight[basin[0]]))
+                        FillLake(basin, drainage.FilledHeight[basin[0]], settings.MinLakeKm2);
             }
             Rivers = final.Surface;
             for (int i = 0; i < BedM.Length; i++)
             {
                 if (drainage.FilledHeight[i] <= 0) continue;
                 if (!waterBalance) CatchmentKm2[i] = (float)(drainage.Discharge[i] * area);
-                if (LakeDepthM[i] > 0) Rivers[i] = 0;
+                if (LakeDepthM[i] > 0 || IsLava(i)) Rivers[i] = 0;
                 else if (drainage.VisibleChannel[i]) ChannelKm += Distance(i, Receiver[i]);
             }
         }
 
-        private double Distance(int i, int j) => i / height == j / height ? dy
+        internal double Distance(int i, int j) => i / height == j / height ? dy
             : i % height == j % height ? dx : Math.Sqrt(dx * dx + dy * dy);
 
         private void Incise(RiverDrainage flow, float[] original, double strength, CancellationToken token)

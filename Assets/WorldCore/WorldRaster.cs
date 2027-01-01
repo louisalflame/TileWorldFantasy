@@ -15,16 +15,32 @@ namespace TileWorld.Core
         public readonly WorldHydrology Hydrology;
         public readonly WorldClimate Climate;
         public readonly WorldEcology Ecology;
+        public readonly WorldSeafloor Seafloor;
+        public readonly WorldAquatic Aquatic;
+        public readonly WorldVolcanism Volcanism;
+        public readonly WorldLandmasses Landmasses;
+        public readonly WorldTerrainZones TerrainZones;
+        public readonly WorldResources Resources;
+        public readonly WorldMagic Magic;
 
         public WorldRaster(WorldField world, int width, int height, CancellationToken cancellation = default,
-            bool hydrology = false, bool climate = false, bool waterBalance = false, bool ecology = false)
+            bool hydrology = false, bool climate = false, bool waterBalance = false, bool ecology = false,
+            bool watersheds = false, bool sediment = false, bool seafloor = false,
+            bool aquatic = false, bool landmasses = false, bool terrainZones = false, bool resources = false,
+            bool magic = false)
         {
             if (width < 2 || height < 2 || (long)width * height > 4096 * 4096)
                 throw new ArgumentOutOfRangeException(nameof(width));
             Width = width;
             Height = height;
             var p = world.Settings;
-            waterBalance |= ecology;
+            watersheds |= aquatic;
+            terrainZones |= resources;
+            seafloor |= resources;
+            sediment |= resources;
+            landmasses |= terrainZones;
+            ecology |= landmasses;
+            waterBalance |= ecology || watersheds || sediment || seafloor;
             climate |= waterBalance;
             int count = width * height;
             ElevationM = new float[count];
@@ -51,15 +67,25 @@ namespace TileWorld.Core
                 }
             }
 
+            if (magic) Magic = new WorldMagic(this, world, cancellation);
             if (hydrology || climate)
             {
-                Hydrology = new WorldHydrology(p, width, height, ElevationM, cancellation, waterBalance);
+                Hydrology = new WorldHydrology(world, width, height, ElevationM, cancellation, waterBalance, watersheds, sediment);
                 Rivers = Hydrology.Rivers;
                 if (climate)
                 {
                     Climate = Hydrology.Forcing ?? new WorldClimate(p, Hydrology, cancellation);
                     TemperatureC = Climate.TemperatureC;
-                    if (ecology) Ecology = new WorldEcology(p, Hydrology, cancellation);
+                    var vegetation = ecology || aquatic ? new WorldEcology(p, Hydrology, cancellation) : null;
+                    if (ecology) Ecology = vegetation;
+                    if (seafloor) Seafloor = new WorldSeafloor(this, p, cancellation);
+                    Volcanism = new WorldVolcanism(this, world, vegetation, cancellation);
+                    if (aquatic) Aquatic = new WorldAquatic(this, p, vegetation, cancellation);
+                    if (landmasses) Landmasses = new WorldLandmasses(width, height, p.WidthKm, p.HeightKm,
+                        Ecology.Biomes, Hydrology.BedM, cancellation);
+                    if (terrainZones) TerrainZones = new WorldTerrainZones(width, height, p.WidthKm, p.HeightKm,
+                        Hydrology.BedM, Ecology.Biomes, Landmasses, cancellation);
+                    if (resources) Resources = new WorldResources(this, p, cancellation);
                     return;
                 }
                 for (int i = 0; i < count; i++)

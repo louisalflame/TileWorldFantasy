@@ -15,17 +15,32 @@ namespace TileWorld.Core
         public int ContinentKm { get; set; }
         public int SeaRiseM { get; set; }
         public int MountainM { get; set; }
+        public int VolcanoDensity { get; set; }
+        public int VolcanoScale { get; set; }
+        public int ResourceDensity { get; set; }
+        public int ResourceConcentration { get; set; }
+        public int ResourceScale { get; set; }
+        public int RareResourceRate { get; set; }
+        public int ResourceMask { get; set; }
+        public int MagicStrength { get; set; }
+        public int LeyLineDensity { get; set; }
+        public int MagicSourceDensity { get; set; }
+        public int MagicSpread { get; set; }
         public int OceanBandKm { get; set; }
         public int EquatorC { get; set; }
         public int EdgeCoolingC { get; set; }
         public int WindFrom { get; set; } // Clockwise from north in 45-degree steps.
+        public int PrevailingWindPercent { get; set; }
         public int MoistureSupply { get; set; }
         public int EvaporationStrength { get; set; }
         public int SoilRetention { get; set; }
         public int RiparianSupply { get; set; }
+        public int ForestTendency { get; set; }
+        public int VegetationScaleKm { get; set; }
         public int RainShadow { get; set; }
         public int CatchmentKm2 { get; set; }
         public int ErosionStrength { get; set; }
+        public int SedimentSupply { get; set; }
         public int MinLakeKm2 { get; set; }
         public int HeadwaterKm { get; set; }
         public int RiverWidth { get; set; }
@@ -50,9 +65,13 @@ namespace TileWorld.Core
         {
             Seed = 2124, WidthKm = 3600, HeightKm = 2400, ContinentKm = 900,
             MountainM = 4800, OceanBandKm = 65, EquatorC = 28, CatchmentKm2 = 1200,
-            EdgeCoolingC = 40, WindFrom = 6, MoistureSupply = 100, RainShadow = 100, EvaporationStrength = 100,
-            SoilRetention = 100, RiparianSupply = 100,
-            ErosionStrength = 55, MinLakeKm2 = 180, HeadwaterKm = 44, RiverWidth = 100,
+            VolcanoDensity = 100, VolcanoScale = 100,
+            ResourceDensity = 100, ResourceConcentration = 40, ResourceScale = 100, RareResourceRate = 100, ResourceMask = 1023,
+            MagicStrength = 100, LeyLineDensity = 100, MagicSourceDensity = 100, MagicSpread = 100,
+            EdgeCoolingC = 40, WindFrom = 6, PrevailingWindPercent = 60,
+            MoistureSupply = 100, RainShadow = 100, EvaporationStrength = 100,
+            SoilRetention = 100, RiparianSupply = 100, ForestTendency = 100, VegetationScaleKm = 180,
+            ErosionStrength = 55, SedimentSupply = 60, MinLakeKm2 = 180, HeadwaterKm = 44, RiverWidth = 100,
             PlateCount = 12, PlateVariation = 55, PlateActivity = 100,
             TerrainMode = 6, CoreCount = 5, Clustering = 30, Elongation = 65, TargetLandPercent = 35,
             CoastDetail = 55, PeninsulaReach = 60, IslandDensity = 50,
@@ -67,17 +86,32 @@ namespace TileWorld.Core
             Check(ContinentKm, 150, 6000, nameof(ContinentKm));
             Check(SeaRiseM, -800, 800, nameof(SeaRiseM));
             Check(MountainM, 0, 8000, nameof(MountainM));
+            Check(VolcanoDensity, 0, 200, nameof(VolcanoDensity));
+            Check(VolcanoScale, 0, 200, nameof(VolcanoScale));
+            Check(ResourceDensity, 0, 200, nameof(ResourceDensity));
+            Check(ResourceConcentration, 0, 100, nameof(ResourceConcentration));
+            Check(ResourceScale, 50, 150, nameof(ResourceScale));
+            Check(RareResourceRate, 0, 200, nameof(RareResourceRate));
+            Check(ResourceMask, 0, 1023, nameof(ResourceMask));
+            Check(MagicStrength, 0, 200, nameof(MagicStrength));
+            Check(LeyLineDensity, 0, 200, nameof(LeyLineDensity));
+            Check(MagicSourceDensity, 0, 200, nameof(MagicSourceDensity));
+            Check(MagicSpread, 0, 200, nameof(MagicSpread));
             Check(OceanBandKm, 1, Math.Min(WidthKm, HeightKm) / 4, nameof(OceanBandKm));
             Check(EquatorC, -10, 45, nameof(EquatorC));
             Check(EdgeCoolingC, 0, 60, nameof(EdgeCoolingC));
             Check(WindFrom, 0, 7, nameof(WindFrom));
+            Check(PrevailingWindPercent, 40, 100, nameof(PrevailingWindPercent));
             Check(MoistureSupply, 0, 200, nameof(MoistureSupply));
             Check(EvaporationStrength, 0, 200, nameof(EvaporationStrength));
             Check(SoilRetention, 0, 200, nameof(SoilRetention));
             Check(RiparianSupply, 0, 200, nameof(RiparianSupply));
+            Check(ForestTendency, 0, 200, nameof(ForestTendency));
+            Check(VegetationScaleKm, 20, 600, nameof(VegetationScaleKm));
             Check(RainShadow, 0, 200, nameof(RainShadow));
             Check(CatchmentKm2, 1, 100000, nameof(CatchmentKm2));
             Check(ErosionStrength, 0, 100, nameof(ErosionStrength));
+            Check(SedimentSupply, 0, 100, nameof(SedimentSupply));
             Check(MinLakeKm2, 0, 100000, nameof(MinLakeKm2));
             Check(HeadwaterKm, 0, 1000, nameof(HeadwaterKm));
             Check(RiverWidth, 0, 250, nameof(RiverWidth));
@@ -134,6 +168,7 @@ namespace TileWorld.Core
         private readonly Coastline shoreline;
         private readonly double shoreThreshold;
         private readonly TectonicRelief tectonicRelief;
+        internal readonly VolcanicField Volcanoes;
         private readonly double threshold;
         public double BaselineLandPercent { get; }
 
@@ -163,6 +198,9 @@ namespace TileWorld.Core
                     });
             }
             else cores = CreateCores(settings);
+            if (tectonicRelief != null && settings.TerrainMode >= 5 &&
+                settings.VolcanoDensity > 0 && settings.VolcanoScale > 0)
+                Volcanoes = new VolcanicField(this);
         }
 
         // Fixed stratified sample, independent of the preview resolution. Calibrate
@@ -317,9 +355,12 @@ namespace TileWorld.Core
                 elevation += Smooth(elevation / 420) * texture;
                 baseline += Smooth(baseline / 420) * texture;
             }
+            // The tectonic layer reports plate displacement alone. Volcanic
+            // relief is already present when climate and drainage are solved.
+            float delta = (float)elevation - (float)baseline;
+            if (Volcanoes != null) elevation += Volcanoes.Rise(xKm, yKm);
             double latitude = Math.Abs(2 * yKm / p.HeightKm - 1);
             double temperature = p.EquatorC - 40 * latitude * latitude - 0.0065 * Math.Max(0, elevation);
-            float delta = (float)elevation - (float)baseline;
             return new ClimateSample((float)elevation, (float)temperature, delta,
                 delta == 0 ? TectonicFeature.None : feature);
         }

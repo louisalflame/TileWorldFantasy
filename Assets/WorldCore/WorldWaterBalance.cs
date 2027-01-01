@@ -21,6 +21,7 @@ namespace TileWorld.Core
             public readonly int SpillCell;
             public float Level;
             public double Overflow;
+            public bool Molten;
 
             public Basin(List<int> cells)
             {
@@ -41,6 +42,7 @@ namespace TileWorld.Core
                 // First flooded cell has an earlier parent outside this basin.
                 // Sort the beds once to get the area at each possible level.
                 var basin = new Basin(cells);
+                basin.Molten = TryLava(cells, flow.FilledHeight[basin.SpillCell]);
                 cells.Sort((a, b) => BedM[a] != BedM[b] ? BedM[a].CompareTo(BedM[b]) : a.CompareTo(b));
                 basins.Add(basin.SpillCell, basin);
             }
@@ -60,7 +62,7 @@ namespace TileWorld.Core
             foreach (var basin in basins.Values)
             {
                 token.ThrowIfCancellationRequested();
-                FillLake(basin.Cells, basin.Level, p.MinLakeKm2);
+                if (!basin.Molten) FillLake(basin.Cells, basin.Level, p.MinLakeKm2);
                 bool closed = basin.Overflow <= 0;
                 if (closed && LakeDepthM[basin.Cells[0]] > 0) ClosedLakeCount++;
                 RouteBasin(basin, closed);
@@ -78,10 +80,8 @@ namespace TileWorld.Core
             {
                 if ((i & 8191) == 0) token.ThrowIfCancellationRequested();
                 supply[i] = 0;
-                if (flow.FilledHeight[i] <= 0) continue;
-                double pet = 900 * (p.EvaporationStrength / 100.0)
-                    * Math.Exp(0.05 * (Forcing.TemperatureC[i] - 15))
-                    * (1.4 - 0.008 * Forcing.RelativeHumidity[i]);
+                if (flow.FilledHeight[i] <= 0 || IsLava(i)) continue;
+                double pet = Forcing.EvaporationDemand(p, i, Forcing.RegionalHumidity[i]);
                 PotentialEvaporationMm[i] = (float)pet;
                 double rain = Forcing.RainfallMm[i];
                 RunoffMm[i] = rain > 0 ? (float)(rain * Math.Exp(-pet / rain)) : 0;
@@ -98,6 +98,7 @@ namespace TileWorld.Core
                 if (BedM[i] < spill)
                 {
                     if (!basins.TryGetValue(i, out var basin)) continue;
+                    if (basin.Molten) continue;
                     Settle(basin, spill, supply);
                     supply[next] += basin.Overflow;
                 }
@@ -192,6 +193,8 @@ namespace TileWorld.Core
                     supply[i] = 0;
                     continue;
                 }
+                // Any incoming water is lost as steam at the crater edge.
+                if (IsLava(i)) supply[i] = 0;
                 if (next < 0) supply[i] = 0;
                 else
                 {
